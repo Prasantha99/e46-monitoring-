@@ -154,12 +154,12 @@ const CMD  = 'e46e0005-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const MAX_RPM = 7000, OIL_WARM = 70;
 const LOW_PSI = 28;              // red below this (set to your placard pressure minus a few psi)
 const STALE_S = 600;             // grey when a sensor hasn't been heard for 10 min
-const TYRES = [['PF', 'front left'], ['DF', 'front right'], ['PR', 'rear left'], ['DR', 'rear right']];
+const TYRES = ['FL', 'FR', 'RL', 'RR'];   // shown labels; internally PF DF PR DR (same order)
 const $ = id => document.getElementById(id);
 let device = null, demoTimer = null, wakeLock = null, wantConnected = false, cmdChr = null;
 
 $('tyres').innerHTML = TYRES.map((t, i) =>
-  `<div class="tyre stale" id="ty${i}"><div class="row"><b>${t[0]}</b><span>${t[1]}</span></div>
+  `<div class="tyre stale" id="ty${i}"><div class="row"><b>${t}</b></div>
    <div class="psi" id="tyP${i}">--<small>psi</small></div><div class="row"><span id="tyT${i}">-- °C</span><span id="tyB${i}"></span></div></div>`).join('');
 
 function renderTyres(dv) {
