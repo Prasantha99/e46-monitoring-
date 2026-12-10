@@ -329,14 +329,44 @@ function stopDemo() {
 }
 $('demo').onclick = () => {
   if (demoTimer) { stopDemo(); return; }
-  $('demo').textContent = 'Stop'; let t = 0;
+  $('demo').textContent = 'Stop';
+  // Scripted drive, looped: idle, pull 1st-2nd-3rd to the (cold or hot) shift point, cruise in 4th, slow down, idle.
+  // Oil warms 30 -> 98 C over ~2 min so the cold redline steps up; exhaust uses the firmware's rules.
+  const KMH_PER_1000 = [0, 9.5, 16, 24, 33];                         // E46 330 approx, per gear
+  let t = 0, rpm = 850, thr = 0, gear = 0, phase = 'idle', phaseT = 0, oil = 30, cool = 45, ex = false, lowT = 0, spd = 0;
   demoTimer = setInterval(() => {
-    t += 0.1;
-    const oil = 25 + (t * 4) % 90, bands = [[40,4000],[50,4500],[60,5000],[70,5500],[80,6000]];
+    const dt = 0.1; t += dt; phaseT += dt;
+    oil = Math.min(98, oil + 0.55 * dt); cool = Math.min(90, cool + 0.8 * dt);
+    const bands = [[40,4000],[50,4500],[60,5000],[70,5500],[80,6000]];
     let redline = 6500; for (const [c, r] of bands) if (oil < c) { redline = r; break; }
-    const rpm = Math.round(900 + (Math.sin(t / 1.6) * 0.5 + 0.5) * (redline - 600));
-    render({ rpm, coolant: 40 + oil * 0.6, oil, thr: Math.round(rpm / 70), speed: rpm / 60, redline, tone: redline - 200,
-      rpmOk: true, dme2Ok: true, oilOk: true, spdOk: true, exOpen: rpm >= 4500, exClosed: rpm < 4500,
+    const shiftAt = redline - 100;
+    let target = rpm, rate = 1500;                                    // rpm/s
+    if (phase === 'idle') { gear = 0; thr = 0; target = 850; if (phaseT > 4 && spd < 1) { phase = 'pull'; gear = 1; phaseT = 0; } }
+    else if (phase === 'pull') {
+      thr = Math.min(100, thr + 200 * dt); target = shiftAt; rate = [0, 1900, 1300, 900][gear];
+      if (rpm >= shiftAt - 5) {
+        if (gear < 3) { phase = 'shift'; phaseT = 0; }
+        else { phase = 'cruise'; gear = 4; phaseT = 0; rpm = rpm * KMH_PER_1000[3] / KMH_PER_1000[4]; }
+      }
+    } else if (phase === 'shift') {
+      thr = 0;
+      if (phaseT > 0.35) { rpm = rpm * KMH_PER_1000[gear] / KMH_PER_1000[gear + 1]; gear++; phase = 'pull'; phaseT = 0; }
+    } else if (phase === 'cruise') {
+      thr = phaseT < 2 ? 0 : 22; target = 2600; rate = 700;
+      if (phaseT > 8) { phase = 'slow'; phaseT = 0; }
+    } else if (phase === 'slow') {
+      thr = 0; target = 1100; rate = 350;
+      if (rpm <= 1150) { phase = 'idle'; phaseT = 0; gear = 0; }
+    }
+    if (phase !== 'shift') rpm += Math.max(-rate * dt, Math.min(rate * dt, target - rpm));
+    if (phase === 'idle' && phaseT < 0.3) rpm = Math.max(850, rpm - 300);
+    const vTarget = gear ? rpm / 1000 * KMH_PER_1000[gear] : 0;
+    spd += Math.max(-12 * dt, Math.min(30 * dt, vTarget - spd));      // braking to a stop is gradual
+    const speed = spd;
+    if (!ex && rpm >= 4500) ex = true;                                // firmware: OPEN >= 4500
+    if (ex && rpm < 2000) { lowT += dt; if (lowT >= 3) ex = false; } else lowT = 0;   // CLOSE after 3 s < 2000
+    render({ rpm: Math.round(rpm), coolant: cool, oil, thr: Math.round(thr), speed, redline, tone: redline - 200,
+      rpmOk: true, dme2Ok: true, oilOk: true, spdOk: true, exOpen: ex, exClosed: !ex,
       shiftTone: rpm >= redline - 200, sim: true });
     if (Math.round(t * 10) % 10 === 0) {
       const tb = new DataView(new ArrayBuffer(20));
