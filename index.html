@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<title>E46 Dash</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #0b0d10; --panel: #15181d; --line: #262b33; --text: #e8ecf1; --dim: #7d8794;
+    --ok: #3ccf7a; --cold: #4aa8ff; --warn: #ffb020; --hot: #ff4040; --accent: #ff7a1a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; }
+  body { display: flex; flex-direction: column; padding: 10px; gap: 10px; }
+  header { display: flex; align-items: center; gap: 10px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--hot); flex: none; }
+  .dot.on { background: var(--ok); } .dot.busy { background: var(--warn); }
+  #status { color: var(--dim); font-size: 15px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+    font-size: 16px; padding: 10px 16px; }
+  button:active { background: var(--line); }
+  #connect { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 600; }
+  .hidden { display: none !important; }
+
+  .rpmbox { background: var(--panel); border-radius: 14px; padding: 12px 14px 14px; }
+  .rpmrow { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  #rpm { font-size: clamp(56px, 17vw, 120px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .unit { color: var(--dim); font-size: 16px; margin-left: 6px; }
+  #redlineTxt { color: var(--dim); font-size: 15px; text-align: right; }
+  #redlineTxt.cold { color: var(--cold); }
+  .bar { position: relative; height: 34px; margin-top: 12px; background: #0f1216; border-radius: 8px; overflow: hidden; }
+  #rpmFill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--ok); transition: width 90ms linear; }
+  #warnZone { position: absolute; top: 0; bottom: 0; background: rgba(255,176,32,.16); }
+  #overZone { position: absolute; top: 0; bottom: 0; right: 0; background: rgba(255,64,64,.22); }
+  #rlMark { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--hot); }
+  .ticks { display: flex; justify-content: space-between; color: var(--dim); font-size: 12px; margin-top: 4px; }
+  .shift #rpmFill { background: var(--hot); }
+  .shift .rpmbox { animation: flash .25s steps(2) infinite; }
+  @keyframes flash { 50% { background: #3a1212; } }
+  .warnz #rpmFill { background: var(--warn); }
+
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  @media (min-width: 760px) { .grid { grid-template-columns: repeat(4, 1fr); } }
+  .tile { background: var(--panel); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: center; min-height: 92px; }
+  .label { color: var(--dim); font-size: 14px; letter-spacing: .04em; text-transform: uppercase; }
+  .val { font-size: clamp(34px, 9vw, 56px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .val small { font-size: 18px; color: var(--dim); font-weight: 500; margin-left: 4px; }
+  .sub { font-size: 14px; color: var(--dim); }
+  .cold { color: var(--cold); } .okc { color: var(--ok); } .hotc { color: var(--hot); } .warnc { color: var(--warn); }
+  .thrbar { height: 8px; background: #0f1216; border-radius: 4px; margin-top: 6px; overflow: hidden; }
+  #thrFill { height: 100%; width: 0; background: var(--accent); }
+  #ex { font-weight: 700; padding: 6px 10px; border-radius: 8px; background: var(--line); font-size: 15px; }
+  #ex.open { background: var(--accent); color: #111; } #ex.closed { background: #2b3a4d; }
+  #msg { color: var(--warn); font-size: 15px; }
+  h2 { margin: 4px 2px 0; font-size: 14px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+  .tyres { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; position: relative; }
+  .tyre { background: var(--panel); border-radius: 14px; padding: 10px 12px; border: 2px solid transparent; }
+  .tyre .psi { font-size: clamp(30px, 8vw, 46px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .tyre .psi small { font-size: 16px; color: var(--dim); font-weight: 500; margin-left: 3px; }
+  .tyre .row { display: flex; justify-content: space-between; color: var(--dim); font-size: 14px; }
+  .tyre.alarm { border-color: var(--hot); } .tyre.alarm .psi { color: var(--hot); }
+  .tyre.stale .psi { color: var(--dim); }
+  .peaks { background: var(--panel); border-radius: 14px; padding: 8px 12px; }
+  .peaks table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .peaks th { color: var(--dim); font-weight: 500; font-size: 13px; text-align: right; padding: 4px 0; }
+  .peaks th:first-child, .peaks td:first-child { text-align: left; }
+  .peaks td { font-size: 20px; font-weight: 600; text-align: right; padding: 4px 0; border-top: 1px solid var(--line); }
+  .peaks td:first-child { font-size: 15px; color: var(--dim); font-weight: 500; }
+  #resetPeaks { margin-top: 8px; font-size: 14px; padding: 8px 12px; }
+  .logbox { background: var(--panel); border-radius: 14px; padding: 10px 12px; position: relative; }
+  .logbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .logbar button { font-size: 14px; padding: 6px 10px; }
+  .logbar button.sel { border-color: var(--text); }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin: 8px 0 2px; }
+  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .ctitle { font-size: 13px; color: var(--dim); margin-top: 8px; }
+  canvas { width: 100%; display: block; touch-action: pan-y; }
+  #tip { position: absolute; pointer-events: none; background: #0b0d10; border: 1px solid var(--line); border-radius: 8px;
+    padding: 6px 8px; font-size: 13px; line-height: 1.45; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #tip i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  #logInfo { color: var(--dim); font-size: 13px; margin-left: auto; }
+  .sim { color: var(--warn); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="dot" id="dot"></div>
+  <div id="status">Not connected</div>
+  <span id="ex">EXH ?</span>
+  <button id="connect">Connect</button>
+  <button id="demo">Demo</button>
+</header>
+<div id="msg" class="hidden"></div>
+
+<section class="rpmbox">
+  <div class="rpmrow">
+    <div><span id="rpm">--</span><span class="unit">rpm</span> <span id="simTag" class="sim hidden">SIM</span></div>
+    <div id="redlineTxt">redline --</div>
+  </div>
+  <div class="bar">
+    <div id="warnZone"></div><div id="overZone"></div><div id="rpmFill"></div><div id="rlMark"></div>
+  </div>
+  <div class="ticks"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span></div>
+</section>
+
+<section class="grid">
+  <div class="tile"><div class="label">Oil</div><div class="val" id="oil">--<small>°C</small></div><div class="sub" id="oilSub">&nbsp;</div></div>
+  <div class="tile"><div class="label">Coolant</div><div class="val" id="cool">--<small>°C</small></div><div class="sub">&nbsp;</div></div>
+  <div class="tile"><div class="label">Speed</div><div class="val" id="spd">--<small>km/h</small></div><div class="sub">&nbsp;</div></div>
+  <div class="tile"><div class="label">Throttle</div><div class="val" id="thr">--<small>%</small></div><div class="thrbar"><div id="thrFill"></div></div></div>
+</section>
+
+<h2>Tyres (psi)</h2>
+<section class="tyres" id="tyres"></section>
+
+<h2>Peaks</h2>
+<section class="peaks">
+  <table>
+    <tr><th></th><th>This drive</th><th>All-time</th></tr>
+    <tr><td>Oil °C</td><td id="pkOilD">--</td><td id="pkOilA">--</td></tr>
+    <tr><td>Coolant °C</td><td id="pkCoolD">--</td><td id="pkCoolA">--</td></tr>
+    <tr><td>RPM</td><td id="pkRpmD">--</td><td id="pkRpmA">--</td></tr>
+    <tr><td>Speed km/h</td><td id="pkSpdD">--</td><td id="pkSpdA">--</td></tr>
+  </table>
+  <button id="resetPeaks">Reset all-time peaks</button>
+</section>
+
+<h2>Temps vs load</h2>
+<section class="logbox" id="logbox">
+  <div class="logbar">
+    <button data-win="300">5 min</button><button data-win="900" class="sel">15 min</button>
+    <button data-win="3600">1 h</button><button data-win="0">All</button>
+    <span id="logInfo"></span>
+  </div>
+  <div class="legend"><span><i style="background:#e8742a"></i>Oil</span><span><i style="background:#3b8fe0"></i>Coolant</span></div>
+  <canvas id="cTemp" data-h="170"></canvas>
+  <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline)</div>
+  <canvas id="cLoad" data-h="90"></canvas>
+  <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="clearLog">Clear log</button></div>
+  <div id="tip" class="hidden"></div>
+</section>
+
+<script>
+// Must match bridge_standalone blePoll()
+const SVC = 'e46e0001-7c1a-4b8e-9f3a-5d2c8b1a0e46';
+const CHR = 'e46e0002-7c1a-4b8e-9f3a-5d2c8b1a0e46';
+const TPMS = 'e46e0003-7c1a-4b8e-9f3a-5d2c8b1a0e46';
+const PEAK = 'e46e0004-7c1a-4b8e-9f3a-5d2c8b1a0e46';
+const CMD  = 'e46e0005-7c1a-4b8e-9f3a-5d2c8b1a0e46';
+const MAX_RPM = 7000, OIL_WARM = 70;
+const LOW_PSI = 28;              // red below this (set to your placard pressure minus a few psi)
+const STALE_S = 600;             // grey when a sensor hasn't been heard for 10 min
+const TYRES = [['PF', 'front left'], ['DF', 'front right'], ['PR', 'rear left'], ['DR', 'rear right']];
+const $ = id => document.getElementById(id);
+let device = null, demoTimer = null, wakeLock = null, wantConnected = false, cmdChr = null;
+
+$('tyres').innerHTML = TYRES.map((t, i) =>
+  `<div class="tyre stale" id="ty${i}"><div class="row"><b>${t[0]}</b><span>${t[1]}</span></div>
+   <div class="psi" id="tyP${i}">--<small>psi</small></div><div class="row"><span id="tyT${i}">-- °C</span><span id="tyB${i}"></span></div></div>`).join('');
+
+function renderTyres(dv) {
+  for (let i = 0; i < 4; i++) {
+    const o = i * 5, age = dv.getUint8(o + 4), never = age === 255;
+    const psi = dv.getUint16(o, true) / 100, temp = dv.getInt8(o + 2), st = dv.getUint8(o + 3);
+    const alarm = !!(st & 0x80), batt = st & 0x7f;
+    const stale = never || age === 254 || age > STALE_S;
+    $('tyP' + i).innerHTML = (never ? '--' : psi.toFixed(1)) + '<small>psi</small>';
+    $('tyT' + i).textContent = never ? 'not heard yet' : temp + ' °C';
+    $('tyB' + i).textContent = never ? '' : (age === 254 ? '> 4 min ago' : age > 30 ? age + ' s ago' : batt <= 100 ? 'batt ' + batt + '%' : 'now');
+    $('ty' + i).className = 'tyre' + (stale ? ' stale' : '') + (!never && (alarm || psi < LOW_PSI) ? ' alarm' : '');
+  }
+}
+
+function renderPeaks(dv) {
+  const t = (o, div) => { const v = dv.getInt16(o, true); return v === -32768 ? '--' : (v / div).toFixed(0); };
+  const u = (o, div) => { const v = dv.getUint16(o, true); return v ? (v / div).toFixed(0) : '--'; };
+  [['D', 0], ['A', 8]].forEach(([s, b]) => {
+    $('pkOil' + s).textContent = t(b, 10); $('pkCool' + s).textContent = t(b + 2, 10);
+    $('pkRpm' + s).textContent = u(b + 4, 1); $('pkSpd' + s).textContent = u(b + 6, 10);
+  });
+}
+
+$('resetPeaks').onclick = async () => {
+  if (!cmdChr) { showMsg('Connect to the car first.'); return; }
+  if (!confirm('Reset the all-time peaks?')) return;
+  try { await cmdChr.writeValue(new TextEncoder().encode('RESET PEAKS')); showMsg(''); } catch (e) { showMsg(e.message); }
+};
+
+function setStatus(text, state) { $('status').textContent = text; $('dot').className = 'dot ' + (state || ''); }
+function showMsg(t) { $('msg').textContent = t; $('msg').classList.toggle('hidden', !t); }
+
+function render(d) {
+  const pct = v => Math.max(0, Math.min(100, v / MAX_RPM * 100)) + '%';
+  $('rpm').textContent = d.rpmOk ? d.rpm : '--';
+  $('rpmFill').style.width = d.rpmOk ? pct(d.rpm) : '0%';
+  $('rlMark').style.left = pct(d.redline);
+  $('overZone').style.left = pct(d.tone);
+  $('warnZone').style.left = pct(d.tone - 600); $('warnZone').style.width = (600 / MAX_RPM * 100) + '%';
+  const cold = d.redline < 6500;
+  $('redlineTxt').textContent = (cold ? 'COLD  redline ' : 'redline ') + d.redline;
+  $('redlineTxt').className = cold ? 'cold' : '';
+  document.body.classList.toggle('shift', d.shiftTone);
+  document.body.classList.toggle('warnz', !d.shiftTone && d.rpmOk && d.rpm >= d.tone - 600);
+  $('simTag').classList.toggle('hidden', !d.sim);
+
+  const oilEl = $('oil');
+  if (d.oilOk) {
+    oilEl.innerHTML = Math.round(d.oil) + '<small>°C</small>';
+    oilEl.className = 'val ' + (d.oil < OIL_WARM ? 'cold' : d.oil > 130 ? 'hotc' : 'okc');
+    $('oilSub').textContent = d.oil < OIL_WARM ? 'warming up' : 'warm';
+  } else { oilEl.innerHTML = '--<small>°C</small>'; oilEl.className = 'val'; $('oilSub').innerHTML = '&nbsp;'; }
+  const c = $('cool');
+  if (d.dme2Ok) { c.innerHTML = Math.round(d.coolant) + '<small>°C</small>'; c.className = 'val ' + (d.coolant > 112 ? 'hotc' : d.coolant < 70 ? 'cold' : ''); }
+  else { c.innerHTML = '--<small>°C</small>'; c.className = 'val'; }
+  $('spd').innerHTML = (d.spdOk ? Math.round(d.speed) : '--') + '<small>km/h</small>';
+  $('thr').innerHTML = (d.dme2Ok ? d.thr : '--') + '<small>%</small>';
+  $('thrFill').style.width = (d.dme2Ok ? d.thr : 0) + '%';
+  const ex = $('ex');
+  ex.textContent = d.exOpen ? 'EXH OPEN' : d.exClosed ? 'EXH CLOSED' : 'EXH ?';
+  ex.className = d.exOpen ? 'open' : d.exClosed ? 'closed' : '';
+}
+
+function parse(dv) {
+  const f = dv.getUint8(13);
+  return {
+    rpm: dv.getUint16(0, true), coolant: dv.getInt16(2, true) / 10, oil: dv.getInt16(4, true) / 10,
+    thr: dv.getUint8(6), speed: dv.getUint16(7, true) / 10, redline: dv.getUint16(9, true), tone: dv.getUint16(11, true),
+    rpmOk: !!(f & 1), dme2Ok: !!(f & 2), oilOk: !!(f & 4), spdOk: !!(f & 8),
+    exOpen: !!(f & 16), exClosed: !!(f & 32), shiftTone: !!(f & 64), sim: !!(f & 128),
+  };
+}
+
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.onrelease = () => wakeLock = null; } } catch (e) {}
+}
+
+async function connectGatt() {
+  if (!device) return;
+  setStatus('Connecting to ' + (device.name || 'E46'), 'busy');
+  const server = await device.gatt.connect();
+  const svc = await server.getPrimaryService(SVC);
+  const ch = await svc.getCharacteristic(CHR);
+  ch.addEventListener('characteristicvaluechanged', e => render(parse(e.target.value)));
+  await ch.startNotifications();
+  render(parse(await ch.readValue()));
+  try {
+    const tp = await svc.getCharacteristic(TPMS), pk = await svc.getCharacteristic(PEAK);
+    tp.addEventListener('characteristicvaluechanged', e => renderTyres(e.target.value));
+    pk.addEventListener('characteristicvaluechanged', e => renderPeaks(e.target.value));
+    await tp.startNotifications(); await pk.startNotifications();
+    renderTyres(await tp.readValue()); renderPeaks(await pk.readValue());
+    cmdChr = await svc.getCharacteristic(CMD);
+  } catch (e) { showMsg('Board firmware has no TPMS/peaks yet.'); }
+  setStatus('Connected: ' + (device.name || 'E46'), 'on');
+  $('connect').classList.add('hidden'); showMsg('');
+  keepAwake();
+}
+
+async function reconnectLoop() {
+  while (wantConnected && device && !device.gatt.connected) {
+    try { await connectGatt(); return; }
+    catch (e) { setStatus('Lost link, retrying...', 'busy'); await new Promise(r => setTimeout(r, 2000)); }
+  }
+}
+
+function useDevice(dev) {
+  device = dev; wantConnected = true;
+  device.addEventListener('gattserverdisconnected', () => { setStatus('Disconnected, retrying...', 'busy'); reconnectLoop(); });
+}
+
+$('connect').onclick = async () => {
+  stopDemo();
+  if (!navigator.bluetooth) { showMsg('This browser has no Web Bluetooth. Use Chrome on Android (or the Bluefy app on iPhone).'); return; }
+  try {
+    useDevice(await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] }));
+    await reconnectLoop();
+  } catch (e) { setStatus('Not connected', ''); if (e.name !== 'NotFoundError') showMsg(e.message); }
+};
+
+// Reconnect on start-up to a board that was allowed before (Chrome remembers it; not every version supports this).
+(async () => {
+  if (!navigator.bluetooth) { showMsg('No Web Bluetooth here. Open this page in Chrome on the head unit.'); return; }
+  if (!navigator.bluetooth.getDevices) return;
+  try {
+    const devs = await navigator.bluetooth.getDevices();
+    if (devs.length) { useDevice(devs[0]); reconnectLoop(); }
+  } catch (e) {}
+})();
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && device && device.gatt.connected) keepAwake(); });
+
+// Demo: a fake cold-start pull so the layout can be checked without the car.
+function stopDemo() {
+  if (!demoTimer) return;
+  clearInterval(demoTimer); demoTimer = null; $('demo').textContent = 'Demo';
+  try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { log = []; }   // back to the real log
+  drawLog();
+}
+$('demo').onclick = () => {
+  if (demoTimer) { stopDemo(); return; }
+  $('demo').textContent = 'Stop'; let t = 0;
+  demoTimer = setInterval(() => {
+    t += 0.1;
+    const oil = 25 + (t * 4) % 80, bands = [[30,4000],[40,4500],[50,5000],[60,5500],[70,6000]];
+    let redline = 6500; for (const [c, r] of bands) if (oil < c) { redline = r; break; }
+    const rpm = Math.round(900 + (Math.sin(t / 1.6) * 0.5 + 0.5) * (redline - 600));
+    render({ rpm, coolant: 40 + oil * 0.6, oil, thr: Math.round(rpm / 70), speed: rpm / 60, redline, tone: redline - 200,
+      rpmOk: true, dme2Ok: true, oilOk: true, spdOk: true, exOpen: rpm >= 4500, exClosed: rpm < 4500,
+      shiftTone: rpm >= redline - 200, sim: true });
+    if (Math.round(t * 10) % 10 === 0) {
+      const tb = new DataView(new ArrayBuffer(20));
+      [[32.4, 38, 100, 2], [32.1, 39, 95, 4], [31.8, 36, 100, 1], [24.6, 35, 90, 3]].forEach(([p, c, b, a], i) => {
+        tb.setUint16(i * 5, Math.round((p + Math.sin(t / 5 + i) * 0.3) * 100), true);
+        tb.setInt8(i * 5 + 2, c); tb.setUint8(i * 5 + 3, b); tb.setUint8(i * 5 + 4, a);
+      });
+      renderTyres(tb);
+      const pb = new DataView(new ArrayBuffer(16));
+      [[0, oil, 40 + oil * 0.6, 6120, 112], [8, 118, 104, 6480, 214]].forEach(([b, o, c, r, s]) => {
+        pb.setInt16(b, Math.round(o * 10), true); pb.setInt16(b + 2, Math.round(c * 10), true);
+        pb.setUint16(b + 4, r, true); pb.setUint16(b + 6, s * 10, true);
+      });
+      renderPeaks(pb);
+    }
+  }, 100);
+};
+
+// ---------------- temps vs load log (kept in this browser, 1 sample/s, last 6 h) ----------------
+const OIL_C = '#e8742a', COOL_C = '#3b8fe0', LOAD_C = '#9aa3ad';   // validated vs dark surface (CVD dE >= 24)
+const LOG_KEY = 'e46log', LOG_MAX = 6 * 3600;
+let log = []; try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { log = []; }
+let lastD = null, logWin = 900, hoverX = null;
+const origRender = render;
+render = d => { lastD = d; origRender(d); };
+const loadOf = (rpm, thr) => Math.min(100, thr * rpm / 6500);
+
+setInterval(() => {
+  const live = demoTimer || (device && device.gatt.connected);
+  if (!live || !lastD || !lastD.rpmOk) return;
+  log.push([Math.round(Date.now() / 1000), lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
+            lastD.dme2Ok ? Math.round(lastD.coolant * 10) / 10 : null, lastD.rpm, lastD.dme2Ok ? lastD.thr : 0]);
+  if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
+  drawLog();
+}, 1000);
+const saveLog = () => { if (demoTimer) return; try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); } catch (e) {} };
+// Demo never touches the real log: park it while the demo runs, restore it after.
+const demoBtn = $('demo'), demoClick = demoBtn.onclick;
+demoBtn.onclick = () => { if (!demoTimer) { saveLog(); log = []; } demoClick(); };
+setInterval(saveLog, 30000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveLog(); });
+
+function view() {
+  if (!log.length) return [];
+  const t1 = log[log.length - 1][0];
+  return logWin ? log.filter(r => r[0] > t1 - logWin) : log;
+}
+
+function setupCanvas(c) {
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = +c.dataset.h;   // CSS height; c.height is the pixel buffer
+  c.style.height = h + 'px';
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  return { g, w, h };
+}
+const PAD = { l: 34, r: 44, t: 8, b: 18 };
+
+function drawChart(c, rows, series, yMin, yMax, yStep, unit, fill) {
+  const { g, w, h } = setupCanvas(c);
+  const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
+  g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
+  for (let v = yMin; v <= yMax; v += yStep) {                        // recessive grid
+    const y = PAD.t + ph - (v - yMin) / (yMax - yMin) * ph;
+    g.strokeStyle = '#262b33'; g.lineWidth = 1; g.beginPath(); g.moveTo(PAD.l, y); g.lineTo(w - PAD.r, y); g.stroke();
+    g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText(v + unit, PAD.l - 5, y);
+  }
+  if (rows.length < 2) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText('Recording starts when connected (1 sample/s)', w / 2, h / 2); return null; }
+  const t0 = rows[0][0], t1 = rows[rows.length - 1][0], span = Math.max(1, t1 - t0);
+  const X = t => PAD.l + (t - t0) / span * pw, Y = v => PAD.t + ph - (Math.min(yMax, Math.max(yMin, v)) - yMin) / (yMax - yMin) * ph;
+  g.fillStyle = '#7d8794'; g.textAlign = 'left'; g.textBaseline = 'top';
+  const fmt = t => new Date(t * 1000).toTimeString().slice(0, 5);
+  g.fillText(fmt(t0), PAD.l, h - PAD.b + 4); g.textAlign = 'right'; g.fillText(fmt(t1), w - PAD.r, h - PAD.b + 4);
+  for (const s of series) {
+    g.strokeStyle = s.color; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+    let pen = false, lastPt = null;
+    for (const r of rows) {
+      const v = s.get(r);
+      if (v == null) { pen = false; continue; }
+      const x = X(r[0]), y = Y(v);
+      if (!pen || (lastPt && r[0] - lastPt[0] > 5)) g.moveTo(x, y); else g.lineTo(x, y);   // gap > 5 s = break the line
+      pen = true; lastPt = [r[0], v];
+    }
+    g.stroke();
+    if (fill) { g.lineTo(X(t1), Y(yMin)); g.lineTo(X(t0), Y(yMin)); g.closePath(); g.fillStyle = s.color + '33'; g.fill(); }
+    if (lastPt && s.label) {                                         // direct end label in text ink
+      g.fillStyle = '#e8ecf1'; g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.fillText(Math.round(lastPt[1]) + unit, X(lastPt[0]) + 5, Y(lastPt[1]));
+    }
+  }
+  if (hoverX != null) {                                              // crosshair
+    const x = Math.max(PAD.l, Math.min(w - PAD.r, hoverX));
+    g.strokeStyle = '#7d8794'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
+  }
+  return { X, t0, span, pw };
+}
+
+function drawLog() {
+  const rows = view();
+  const info = $('logInfo');
+  info.textContent = log.length ? `${Math.round(log.length / 60)} min recorded` : '';
+  const geo = drawChart($('cTemp'), rows, [
+    { color: OIL_C, label: true, get: r => r[1] }, { color: COOL_C, label: true, get: r => r[2] }], 20, 140, 30, '°');
+  drawChart($('cLoad'), rows, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], 0, 100, 50, '%', true);
+  const tip = $('tip');
+  if (!geo || hoverX == null) { tip.classList.add('hidden'); return; }
+  const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
+  let best = rows[0]; for (const r of rows) if (Math.abs(r[0] - tt) < Math.abs(best[0] - tt)) best = r;
+  tip.innerHTML = `<b>${new Date(best[0] * 1000).toTimeString().slice(0, 8)}</b><br>` +
+    `<i style="background:${OIL_C}"></i>Oil ${best[1] ?? '--'} °C<br><i style="background:${COOL_C}"></i>Coolant ${best[2] ?? '--'} °C<br>` +
+    `<i style="background:${LOAD_C}"></i>Load ${Math.round(loadOf(best[3], best[4]))} %<br>${best[3]} rpm · throttle ${best[4]} %`;
+  tip.classList.remove('hidden');
+  const box = $('logbox').getBoundingClientRect(), cr = $('cTemp').getBoundingClientRect();
+  let left = cr.left - box.left + geo.X(best[0]) + 10;
+  if (left + tip.offsetWidth > box.width - 4) left -= tip.offsetWidth + 20;
+  tip.style.left = left + 'px'; tip.style.top = (cr.top - box.top + 4) + 'px';
+}
+
+for (const id of ['cTemp', 'cLoad']) {
+  const c = $(id);
+  const move = e => { const p = e.touches ? e.touches[0] : e; hoverX = p.clientX - c.getBoundingClientRect().left; drawLog(); };
+  c.addEventListener('pointermove', move); c.addEventListener('pointerdown', move);
+  c.addEventListener('pointerleave', () => { hoverX = null; drawLog(); });
+}
+document.querySelectorAll('[data-win]').forEach(b => b.onclick = () => {
+  logWin = +b.dataset.win; document.querySelectorAll('[data-win]').forEach(x => x.classList.toggle('sel', x === b)); drawLog();
+});
+$('csv').onclick = () => {
+  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct',
+    ...log.map(r => [new Date(r[0] * 1000).toISOString(), r[1] ?? '', r[2] ?? '', r[3], r[4], loadOf(r[3], r[4]).toFixed(1)].join(','))];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+  a.download = 'e46_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv'; a.click();
+};
+$('clearLog').onclick = () => { if (confirm('Delete the recorded log?')) { log = []; saveLog(); drawLog(); } };
+window.addEventListener('resize', drawLog);
+drawLog();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
