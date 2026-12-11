@@ -44,6 +44,8 @@
   .warnz #rpmFill { background: var(--warn); }
   .tile.crit { animation: flash .5s steps(2) infinite; outline: 3px solid var(--hot); }   /* coolant >= COOL_CRIT */
   .tile.crit .sub { color: var(--hot); font-weight: 700; }
+  .tile.warnt { outline: 3px solid var(--warn); }                                         /* coolant >= COOL_WARN */
+  .tile.warnt .sub { color: var(--warn); font-weight: 700; }
 
   .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
   @media (min-width: 760px) { .grid { grid-template-columns: repeat(4, 1fr); } }
@@ -180,7 +182,7 @@ const CHR = 'e46e0002-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const TPMS = 'e46e0003-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const PEAK = 'e46e0004-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const CMD  = 'e46e0005-7c1a-4b8e-9f3a-5d2c8b1a0e46';
-const MAX_RPM = 7000, OIL_WARM = 90, COOL_CRIT = 110;   // must match OIL_WARM_C / COOL_CRIT_C in bridge_standalone
+const MAX_RPM = 7000, OIL_WARM = 90, COOL_WARN = 105, COOL_CRIT = 110;   // must match OIL_WARM_C / COOL_WARN_C / COOL_CRIT_C in bridge_standalone
 const LOW_PSI = 28;              // red below this (set to your placard pressure minus a few psi)
 const STALE_S = 600;             // grey when a sensor hasn't been heard for 10 min
 const TYRES = ['FL', 'FR', 'RL', 'RR'];   // shown labels; internally PF DF PR DR (same order)
@@ -245,8 +247,10 @@ function render(d) {
   const c = $('cool');
   const crit = d.dme2Ok && d.coolant >= COOL_CRIT;
   $('coolTile').classList.toggle('crit', crit);
-  $('coolSub').innerHTML = crit ? 'CRITICAL &ndash; STOP' : '&nbsp;';
-  if (d.dme2Ok) { c.innerHTML = Math.round(d.coolant) + '<small>°C</small>'; c.className = 'val ' + (d.coolant >= COOL_CRIT - 5 ? 'hotc' : d.coolant < 70 ? 'cold' : ''); }
+  const warn = d.dme2Ok && !crit && d.coolant >= COOL_WARN;
+  $('coolTile').classList.toggle('warnt', warn);
+  $('coolSub').innerHTML = crit ? 'CRITICAL &ndash; STOP' : warn ? 'HOT &ndash; EASE OFF' : '&nbsp;';
+  if (d.dme2Ok) { c.innerHTML = Math.round(d.coolant) + '<small>°C</small>'; c.className = 'val ' + (crit ? 'hotc' : warn ? 'warnc' : d.coolant < 70 ? 'cold' : ''); }
   else { c.innerHTML = '--<small>°C</small>'; c.className = 'val'; }
   $('spd').innerHTML = (d.spdOk ? Math.round(d.speed) : '--') + '<small>km/h</small>';
   $('thr').innerHTML = (d.dme2Ok ? d.thr : '--') + '<small>%</small>';
