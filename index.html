@@ -42,6 +42,8 @@
   .shift .rpmbox { animation: flash .25s steps(2) infinite; }
   @keyframes flash { 50% { background: #3a1212; } }
   .warnz #rpmFill { background: var(--warn); }
+  .tile.crit { animation: flash .5s steps(2) infinite; outline: 3px solid var(--hot); }   /* coolant >= COOL_CRIT */
+  .tile.crit .sub { color: var(--hot); font-weight: 700; }
 
   .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
   @media (min-width: 760px) { .grid { grid-template-columns: repeat(4, 1fr); } }
@@ -135,7 +137,7 @@
 
 <section class="grid">
   <div class="tile"><div class="label">Oil</div><div class="val" id="oil">--<small>°C</small></div><div class="sub" id="oilSub">&nbsp;</div></div>
-  <div class="tile"><div class="label">Coolant</div><div class="val" id="cool">--<small>°C</small></div><div class="sub">&nbsp;</div></div>
+  <div class="tile" id="coolTile"><div class="label">Coolant</div><div class="val" id="cool">--<small>°C</small></div><div class="sub" id="coolSub">&nbsp;</div></div>
   <div class="tile"><div class="label">Speed</div><div class="val" id="spd">--<small>km/h</small></div><div class="sub">&nbsp;</div></div>
   <div class="tile"><div class="label">Throttle</div><div class="val" id="thr">--<small>%</small></div><div class="thrbar"><div id="thrFill"></div></div></div>
 </section>
@@ -178,7 +180,7 @@ const CHR = 'e46e0002-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const TPMS = 'e46e0003-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const PEAK = 'e46e0004-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const CMD  = 'e46e0005-7c1a-4b8e-9f3a-5d2c8b1a0e46';
-const MAX_RPM = 7000, OIL_WARM = 80;   // must match OIL_WARM_C in bridge_standalone
+const MAX_RPM = 7000, OIL_WARM = 90, COOL_CRIT = 110;   // must match OIL_WARM_C / COOL_CRIT_C in bridge_standalone
 const LOW_PSI = 28;              // red below this (set to your placard pressure minus a few psi)
 const STALE_S = 600;             // grey when a sensor hasn't been heard for 10 min
 const TYRES = ['FL', 'FR', 'RL', 'RR'];   // shown labels; internally PF DF PR DR (same order)
@@ -241,7 +243,10 @@ function render(d) {
     $('oilSub').textContent = d.oil < OIL_WARM ? 'warming up' : 'warm';
   } else { oilEl.innerHTML = '--<small>°C</small>'; oilEl.className = 'val'; $('oilSub').innerHTML = '&nbsp;'; }
   const c = $('cool');
-  if (d.dme2Ok) { c.innerHTML = Math.round(d.coolant) + '<small>°C</small>'; c.className = 'val ' + (d.coolant > 112 ? 'hotc' : d.coolant < 70 ? 'cold' : ''); }
+  const crit = d.dme2Ok && d.coolant >= COOL_CRIT;
+  $('coolTile').classList.toggle('crit', crit);
+  $('coolSub').innerHTML = crit ? 'CRITICAL &ndash; STOP' : '&nbsp;';
+  if (d.dme2Ok) { c.innerHTML = Math.round(d.coolant) + '<small>°C</small>'; c.className = 'val ' + (d.coolant >= COOL_CRIT - 5 ? 'hotc' : d.coolant < 70 ? 'cold' : ''); }
   else { c.innerHTML = '--<small>°C</small>'; c.className = 'val'; }
   $('spd').innerHTML = (d.spdOk ? Math.round(d.speed) : '--') + '<small>km/h</small>';
   $('thr').innerHTML = (d.dme2Ok ? d.thr : '--') + '<small>%</small>';
@@ -333,11 +338,11 @@ $('demo').onclick = () => {
   // Scripted drive, looped: idle, pull 1st-2nd-3rd to the (cold or hot) shift point, cruise in 4th, slow down, idle.
   // Oil warms 30 -> 98 C over ~2 min so the cold redline steps up; exhaust uses the firmware's rules.
   const KMH_PER_1000 = [0, 9.5, 16, 24, 33];                         // E46 330 approx, per gear
-  let t = 0, rpm = 850, thr = 0, gear = 0, phase = 'idle', phaseT = 0, oil = 30, cool = 45, ex = false, lowT = 0, spd = 0;
+  let t = 0, rpm = 850, thr = 0, gear = 0, phase = 'idle', phaseT = 0, oil = 30, cool = 45, ex = false, lowT = 0, hiT = 0, spd = 0;
   demoTimer = setInterval(() => {
     const dt = 0.1; t += dt; phaseT += dt;
-    oil = Math.min(98, oil + 0.55 * dt); cool = Math.min(90, cool + 0.8 * dt);
-    const bands = [[40,4000],[50,4500],[60,5000],[70,5500],[80,6000]];
+    oil = Math.min(98, oil + 0.6 * dt); cool = Math.min(90, cool + 0.8 * dt);
+    const bands = [[40,4000],[50,4500],[60,5000],[70,5500],[90,6000]];
     let redline = 6500; for (const [c, r] of bands) if (oil < c) { redline = r; break; }
     const shiftAt = redline - 100;
     let target = rpm, rate = 1500;                                    // rpm/s
@@ -363,8 +368,8 @@ $('demo').onclick = () => {
     const vTarget = gear ? rpm / 1000 * KMH_PER_1000[gear] : 0;
     spd += Math.max(-12 * dt, Math.min(30 * dt, vTarget - spd));      // braking to a stop is gradual
     const speed = spd;
-    if (!ex && rpm >= 4500) ex = true;                                // firmware: OPEN >= 4500
-    if (ex && rpm < 2000) { lowT += dt; if (lowT >= 3) ex = false; } else lowT = 0;   // CLOSE after 3 s < 2000
+    if (!ex && rpm > 4000) { hiT += dt; if (hiT >= 3) ex = true; } else hiT = 0;     // firmware: OPEN after 3 s > 4000
+    if (ex && rpm < 2500) { lowT += dt; if (lowT >= 3) ex = false; } else lowT = 0;   // CLOSE after 3 s < 2500
     render({ rpm: Math.round(rpm), coolant: cool, oil, thr: Math.round(thr), speed, redline, tone: redline - 200,
       rpmOk: true, dme2Ok: true, oilOk: true, spdOk: true, exOpen: ex, exClosed: !ex,
       shiftTone: rpm >= redline - 200, sim: true });
