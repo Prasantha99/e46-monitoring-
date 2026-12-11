@@ -29,6 +29,8 @@
   .rpmbox { background: var(--panel); border-radius: 14px; padding: 12px 14px 14px; }
   .rpmrow { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   #rpm { font-size: clamp(56px, 17vw, 120px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  #rpm.off { font-size: clamp(32px, 9vw, 64px); color: var(--dim); }
+  #rpm.off + .unit { display: none; }
   .unit { color: var(--dim); font-size: 16px; margin-left: 6px; }
   #redlineTxt { color: var(--dim); font-size: 15px; text-align: right; }
   #redlineTxt.cold { color: var(--cold); }
@@ -226,7 +228,9 @@ function showMsg(t) { $('msg').textContent = t; $('msg').classList.toggle('hidde
 
 function render(d) {
   const pct = v => Math.max(0, Math.min(100, v / MAX_RPM * 100)) + '%';
-  $('rpm').textContent = d.rpmOk ? d.rpm : '--';
+  const engineOff = d.rpmOk && d.rpm < 100;              // DME still sends 0x316 with ignition on, engine stopped
+  $('rpm').textContent = !d.rpmOk ? '--' : engineOff ? 'ENGINE OFF' : d.rpm;
+  $('rpm').classList.toggle('off', engineOff);
   $('rpmFill').style.width = d.rpmOk ? pct(d.rpm) : '0%';
   $('rlMark').style.left = pct(d.redline);
   $('overZone').style.left = pct(d.tone);
