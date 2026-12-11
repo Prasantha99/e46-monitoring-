@@ -235,6 +235,7 @@ $('resetPeaks').onclick = async () => {
 function setStatus(text, state) { $('status').textContent = text; $('dot').className = 'dot ' + (state || ''); }
 function showMsg(t) { $('msg').textContent = t; $('msg').classList.toggle('hidden', !t); }
 
+function gearTxt(g) { return g === 0 ? 'N' : g === 7 ? 'R' : g === 8 ? 'C' : String(g); }
 function render(d) {
   const pct = v => Math.max(0, Math.min(100, v / MAX_RPM * 100)) + '%';
   const engineOff = d.rpmOk && d.rpm < 100;              // DME still sends 0x316 with ignition on, engine stopped
@@ -250,8 +251,8 @@ function render(d) {
   document.body.classList.toggle('shift', d.shiftTone);
   document.body.classList.toggle('warnz', !d.shiftTone && d.rpmOk && d.rpm >= d.redline - 800);
   $('simTag').classList.toggle('hidden', !d.sim);
-  const g = d.gear === undefined ? 255 : d.gear;                  // 0 N, 1-6, 7 R, 255 unknown
-  $('gear').textContent = g === 255 ? '-' : g === 0 ? 'N' : g === 7 ? 'R' : String(g);
+  const g = d.gear === undefined ? 255 : d.gear;                  // 0 N, 1-6, 7 R, 8 C clutch, 255 unknown
+  $('gear').textContent = g === 255 ? '-' : gearTxt(g);
   $('gear').className = g === 255 ? 'unk' : g === 7 ? 'rev' : '';
 
   const oilEl = $('oil');
@@ -451,12 +452,11 @@ function setupCanvas(c) {
 }
 const PAD = { l: 34, r: 44, t: 8, b: 18 };
 
-const gearTxt = g => g === 0 ? 'N' : g === 7 ? 'R' : String(g);
-// Gear-change markers: one per change between KNOWN gears (the '-' while the clutch is in is skipped).
+// Gear-change markers: one per change between KNOWN gears (the '-' / C while the clutch is in is skipped).
 function gearMarks(rows) {
   const out = []; let prev = null;
   for (const r of rows) {
-    const g = r[5]; if (g == null || g === 255) continue;
+    const g = r[5]; if (g == null || g === 255 || g === 8) continue;
     if (prev !== null && g !== prev) {
       out.push({ t: r[0], label: gearTxt(g) });
     }
