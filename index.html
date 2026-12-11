@@ -182,7 +182,7 @@ const CHR = 'e46e0002-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const TPMS = 'e46e0003-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const PEAK = 'e46e0004-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const CMD  = 'e46e0005-7c1a-4b8e-9f3a-5d2c8b1a0e46';
-const MAX_RPM = 7000, OIL_WARM = 90, COOL_WARN = 105, COOL_CRIT = 110;   // must match OIL_WARM_C / COOL_WARN_C / COOL_CRIT_C in bridge_standalone
+const MAX_RPM = 7000, OIL_WARM = 95, COOL_WARN = 105, COOL_CRIT = 110;   // must match OIL_WARM_C / COOL_WARN_C / COOL_CRIT_C in bridge_standalone
 const LOW_PSI = 28;              // red below this (set to your placard pressure minus a few psi)
 const STALE_S = 600;             // grey when a sensor hasn't been heard for 10 min
 const TYRES = ['FL', 'FR', 'RL', 'RR'];   // shown labels; internally PF DF PR DR (same order)
@@ -346,7 +346,7 @@ $('demo').onclick = () => {
   demoTimer = setInterval(() => {
     const dt = 0.1; t += dt; phaseT += dt;
     oil = Math.min(98, oil + 0.6 * dt); cool = Math.min(90, cool + 0.8 * dt);
-    const bands = [[40,4000],[50,4500],[60,5000],[70,5500],[90,6000]];
+    const bands = [[40,4000],[50,4500],[60,5000],[70,5500],[95,6000]];
     let redline = 6500; for (const [c, r] of bands) if (oil < c) { redline = r; break; }
     const shiftAt = redline - 100;
     let target = rpm, rate = 1500;                                    // rpm/s
