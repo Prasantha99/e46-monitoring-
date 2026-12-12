@@ -188,7 +188,7 @@
   </div>
   <div class="legend"><span><i style="background:#e8742a"></i>Oil</span><span><i style="background:#3b8fe0"></i>Coolant</span></div>
   <canvas id="cTemp" data-h="170"></canvas>
-  <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline). Dashed lines = gear changes (number = new gear). Drag the graphs sideways to scroll, tap for values.</div>
+  <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline). Dashed lines = gear changes (number = new gear). Drag the temperature graph sideways to scroll; touch and drag on the load graph to read the values.</div>
   <canvas id="cLoad" data-h="90"></canvas>
   <div class="scrollrow" id="scrollRow">
     <button id="panL" aria-label="Back in time">◀</button>
@@ -579,23 +579,43 @@ function drawLog() {
   const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
   let best = rows[0]; for (const r of rows) if (Math.abs(r[0] - tt) < Math.abs(best[0] - tt)) best = r;
   tip.innerHTML = `<b>${new Date(best[0] * 1000).toTimeString().slice(0, 8)}</b><br>` +
-    `<i style="background:${OIL_C}"></i>Oil ${best[1] ?? '--'} °C<br><i style="background:${COOL_C}"></i>Coolant ${best[2] ?? '--'} °C<br>` +
+    `<i style="background:${OIL_C}"></i>Oil ${best[1] == null ? '--' : (+best[1]).toFixed(1)} °C<br><i style="background:${COOL_C}"></i>Coolant ${best[2] == null ? '--' : (+best[2]).toFixed(1)} °C<br>` +
     `<i style="background:${LOAD_C}"></i>Load ${Math.round(loadOf(best[3], best[4]))} %<br>${best[3]} rpm · throttle ${best[4]} %` +
     (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '');
   tip.classList.remove('hidden');
   const box = $('logbox').getBoundingClientRect(), cr = $('cTemp').getBoundingClientRect();
   let left = cr.left - box.left + geo.X(best[0]) + 10;
   if (left + tip.offsetWidth > box.width - 4) left -= tip.offsetWidth + 20;
-  tip.style.left = left + 'px'; tip.style.top = (cr.top - box.top + 4) + 'px';
+  let top = cr.top - box.top + 4;
+  if (hoverSrc === 'cLoad') {                                        // finger is on the load chart: show the values above it
+    const lr = $('cLoad').getBoundingClientRect();
+    top = lr.top - box.top - tip.offsetHeight - 6;
+  }
+  tip.style.left = left + 'px'; tip.style.top = top + 'px';
 }
 
-// On the charts: drag sideways = scroll the timeline (finger follows the graph, so 1 min across the
-// screen is ~0.2 s per pixel); a tap without dragging = crosshair + values. Up/down still scrolls the page.
+// Temp chart: drag sideways = scroll the timeline (finger follows the graph, so 1 min across the
+// screen is ~0.2 s per pixel); a tap without dragging = crosshair + values.
+// Load chart: touch and drag = move the crosshair to read the load at each moment (no scrolling).
+// Up/down swipes still scroll the page on both.
 let drag = null;                       // { id, x0, end0, moved }
-for (const id of ['cTemp', 'cLoad']) {
+let hoverSrc = 'cTemp';                // which chart the crosshair came from (tooltip placement)
+{
+  const c = $('cLoad');
+  const xOf = e => e.clientX - c.getBoundingClientRect().left;
+  let scrub = null;
+  const at = e => { hoverSrc = 'cLoad'; hoverX = xOf(e); drawLog(); };
+  c.addEventListener('pointerdown', e => { scrub = e.pointerId; try { c.setPointerCapture(e.pointerId); } catch (err) {} at(e); });
+  c.addEventListener('pointermove', e => { if (scrub === e.pointerId || e.pointerType === 'mouse') at(e); });
+  const end = e => { if (scrub === e.pointerId) scrub = null; };     // values stay shown after lifting the finger
+  c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+  c.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && scrub == null) { hoverX = null; drawLog(); } });
+}
+for (const id of ['cTemp']) {
   const c = $(id);
   const xOf = e => e.clientX - c.getBoundingClientRect().left;
   c.addEventListener('pointerdown', e => {
+    hoverSrc = 'cTemp';
     drag = { id: e.pointerId, x0: e.clientX, end0: curEnd(), moved: false };
     try { c.setPointerCapture(e.pointerId); } catch (err) {}
     if (e.pointerType === 'mouse') { hoverX = xOf(e); drawLog(); }
@@ -608,7 +628,7 @@ for (const id of ['cTemp', 'cLoad']) {
       drag.moved = true; hoverX = null;
       const secPerPx = logWin / Math.max(50, c.clientWidth - PAD.l - PAD.r);
       panTo(Math.max(log[0][0] + logWin, drag.end0 - dx * secPerPx)); // drag right = back in time
-    } else if (e.pointerType === 'mouse') { hoverX = xOf(e); drawLog(); }
+    } else if (e.pointerType === 'mouse') { hoverSrc = 'cTemp'; hoverX = xOf(e); drawLog(); }
   });
   const end = e => {
     if (drag && drag.id === e.pointerId && !drag.moved && e.type === 'pointerup') { hoverX = xOf(e); drawLog(); }
