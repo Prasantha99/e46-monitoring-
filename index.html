@@ -188,8 +188,8 @@
   </div>
   <div class="legend"><span><i style="background:#e8742a"></i>Oil</span><span><i style="background:#3b8fe0"></i>Coolant</span></div>
   <canvas id="cTemp" data-h="170"></canvas>
-  <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline). Dashed lines = gear changes (number = new gear). Drag the temperature graph sideways to scroll; touch and drag on the load graph to read the values.</div>
-  <canvas id="cLoad" data-h="90"></canvas>
+  <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline). Dashed lines = gear changes (number = new gear). Red below 0 = brake pedal pressed. Drag the temperature graph sideways to scroll; touch and drag on the load graph to read the values.</div>
+  <canvas id="cLoad" data-h="120"></canvas>
   <div class="scrollrow" id="scrollRow">
     <button id="panL" aria-label="Back in time">◀</button>
     <input type="range" id="pan" min="0" max="1" step="1" value="1" aria-label="Scroll the log timeline">
@@ -299,6 +299,7 @@ function parse(dv) {
     rpmOk: !!(f & 1), dme2Ok: !!(f & 2), oilOk: !!(f & 4), spdOk: !!(f & 8),
     exOpen: !!(f & 16), exClosed: !!(f & 32), shiftTone: !!(f & 64), sim: !!(f & 128),
     gear: dv.byteLength >= 15 ? dv.getUint8(14) : 255,
+    brake: dv.byteLength >= 16 ? !!(dv.getUint8(15) & 1) : null,    // byte 15 b0 = brake pedal (firmware with brake only)
   };
 }
 
@@ -408,7 +409,8 @@ $('demo').onclick = () => {
     if (ex && rpm < 2500) { lowT += dt; if (lowT >= 3) ex = false; } else lowT = 0;   // CLOSE after 3 s < 2500
     render({ rpm: Math.round(rpm), coolant: cool, oil, thr: Math.round(thr), speed, redline, tone: redline - 150,
       rpmOk: true, dme2Ok: true, oilOk: true, spdOk: true, exOpen: ex, exClosed: !ex,
-      shiftTone: rpm >= redline - 150, sim: true, gear: phase === 'shift' ? 255 : spd < 3 ? 0 : gear });
+      shiftTone: rpm >= redline - 150, sim: true, gear: phase === 'shift' ? 255 : spd < 3 ? 0 : gear,
+      brake: phase === 'slow' || (phase === 'idle' && spd > 0.5) });
     if (Math.round(t * 10) % 10 === 0) {
       const tb = new DataView(new ArrayBuffer(20));
       [[32.4, 38, 100, 2], [32.1, 39, 95, 4], [31.8, 36, 100, 1], [24.6, 35, 90, 3]].forEach(([p, c, b, a], i) => {
@@ -428,6 +430,8 @@ $('demo').onclick = () => {
 
 // ---------------- temps vs load log (kept in this browser, 1 sample/s, last 6 h) ----------------
 const OIL_C = '#e8742a', COOL_C = '#3b8fe0', LOAD_C = '#9aa3ad';   // validated vs dark surface (CVD dE >= 24)
+const BRAKE_C = '#e5484d';             // brake band below 0 on the load graph (own lane + "brake" label, not colour alone)
+const BRAKE_DEPTH = -30;               // the band fills 0 .. -30 on the load axis (on/off switch, no pressure)
 const LOG_KEY = 'e46log', LOG_MAX = 6 * 3600;
 let log = []; try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { log = []; }
 let lastD = null, logWin = 60, hoverX = null;
@@ -442,7 +446,8 @@ setInterval(() => {
   log.push([Math.round(Date.now() / 1000), lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
             lastD.dme2Ok ? Math.round(lastD.coolant * 10) / 10 : null, lastD.rpm, lastD.dme2Ok ? lastD.thr : 0,
             lastD.gear === undefined ? 255 : lastD.gear,                  // [5] gear: 0 N, 1-6, 7 R, 255 unknown
-            lastD.spdOk ? Math.round(lastD.speed) : null]);               // [6] km/h (missing in logs before 12 Dec)
+            lastD.spdOk ? Math.round(lastD.speed) : null,                 // [6] km/h (missing in logs before 12 Dec)
+            lastD.brake == null ? null : (lastD.brake ? 1 : 0)]);         // [7] brake pedal 1/0 (null = firmware without brake)
   if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
   drawLog();
 }, 1000);
@@ -527,15 +532,19 @@ const gapTxt = s => s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 864
                   : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.round(s / 60)}m`;
 
 const TICK_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
-function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks) {
+function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake) {
   const rows = v.rows;
   const { g, w, h } = setupCanvas(c);
   const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
   g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
-  for (let v = yMin; v <= yMax; v += yStep) {                        // recessive grid
+  for (let v = yMin < 0 ? Math.ceil(yMin / yStep) * yStep : yMin; v <= yMax; v += yStep) {   // recessive grid (from 0 if the axis dips below)
     const y = PAD.t + ph - (v - yMin) / (yMax - yMin) * ph;
-    g.strokeStyle = '#262b33'; g.lineWidth = 1; g.beginPath(); g.moveTo(PAD.l, y); g.lineTo(w - PAD.r, y); g.stroke();
+    g.strokeStyle = v === 0 && yMin < 0 ? '#3a414c' : '#262b33'; g.lineWidth = 1; g.beginPath(); g.moveTo(PAD.l, y); g.lineTo(w - PAD.r, y); g.stroke();
     g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText(v + unit, PAD.l - 5, y);
+  }
+  if (brake) {                                                       // brake lane label below 0
+    const y = PAD.t + ph - (BRAKE_DEPTH * 0.6 - yMin) / (yMax - yMin) * ph;
+    g.save(); g.font = '10px system-ui, sans-serif'; g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText('brake', PAD.l - 3, y); g.restore();
   }
   if (rows.length < 2) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText('Recording starts when connected (1 sample/s)', w / 2, h / 2); return null; }
   const rc = v.rc, t0 = v.t0, t1 = v.t1, span = Math.max(1, t1 - t0);   // rc = drive time of each row
@@ -586,14 +595,27 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks) {
       g.fillStyle = s.color + '33';
       for (const p of runs) {
         if (p.length < 2) continue;
-        g.beginPath(); g.moveTo(p[0][0], Y(yMin));
+        const base = Y(Math.max(yMin, 0));
+        g.beginPath(); g.moveTo(p[0][0], base);
         for (const [x, y] of p) g.lineTo(x, y);
-        g.lineTo(p[p.length - 1][0], Y(yMin)); g.closePath(); g.fill();
+        g.lineTo(p[p.length - 1][0], base); g.closePath(); g.fill();
       }
     }
     if (lastPt && s.label) {                                         // direct end label in text ink
       g.fillStyle = '#e8ecf1'; g.textAlign = 'left'; g.textBaseline = 'middle';
       g.fillText(Math.round(lastPt[1]) + unit, X(lastPt[0]) + 5, Y(lastPt[1]));
+    }
+  }
+  if (brake) {                                                       // brake pressed: red block from 0 down to BRAKE_DEPTH
+    g.fillStyle = BRAKE_C; const y0 = Y(0) + 1, y1 = Y(BRAKE_DEPTH);
+    let i = 0;
+    while (i < rows.length) {
+      if (rows[i][7] !== 1) { i++; continue; }
+      let j = i;
+      while (j + 1 < rows.length && rows[j + 1][7] === 1 && rows[j + 1][0] - rows[j][0] <= 5) j++;
+      const xa = X(rc[i]), xb = Math.max(xa + 2, X(rc[j] + 1));     // each sample covers its 1 s; at least 2 px wide
+      g.fillRect(xa, y0, xb - xa, y1 - y0);
+      i = j + 1;
     }
   }
   if (marks && marks.length) {                                       // gear changes: dashed line + new gear on top
@@ -628,7 +650,7 @@ function drawLog() {
     })() : '');
   const geo = drawChart($('cTemp'), v, [
     { color: OIL_C, label: true, get: r => r[1] }, { color: COOL_C, label: true, get: r => r[2] }], 20, 140, 30, '°');
-  drawChart($('cLoad'), v, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], 0, 100, 50, '%', true, gearMarks(rows, v.rc));
+  drawChart($('cLoad'), v, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], BRAKE_DEPTH, 100, 50, '%', true, gearMarks(rows, v.rc), true);
   const tip = $('tip');
   if (!geo || hoverX == null || !rows.length) { tip.classList.add('hidden'); return; }
   const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
@@ -637,11 +659,13 @@ function drawLog() {
   tip.innerHTML = `<b>${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${best[6] == null ? '--' : best[6]} km/h</b><br>` +
     `<i style="background:${OIL_C}"></i>Oil ${best[1] == null ? '--' : (+best[1]).toFixed(1)} °C<br><i style="background:${COOL_C}"></i>Coolant ${best[2] == null ? '--' : (+best[2]).toFixed(1)} °C<br>` +
     `<i style="background:${LOAD_C}"></i>Load ${Math.round(loadOf(best[3], best[4]))} %<br>${best[3]} rpm · throttle ${best[4]} %` +
-    (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '');
+    (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
+    (best[7] === 1 ? ` · <b style="color:${BRAKE_C}">BRAKE</b>` : '');
   tip.classList.remove('hidden');
   const box = $('logbox').getBoundingClientRect(), cr = $('cTemp').getBoundingClientRect();
   let left = cr.left - box.left + geo.X(v.rc[bi]) + 10;
   if (left + tip.offsetWidth > box.width - 4) left -= tip.offsetWidth + 20;
+  left = Math.max(4, Math.min(box.width - tip.offsetWidth - 4, left));   // never off the screen edge
   let top = cr.top - box.top + 4;
   if (hoverSrc === 'cLoad') {                                        // finger is on the load chart: show the values above it
     const lr = $('cLoad').getBoundingClientRect();
@@ -709,9 +733,9 @@ for (const id of ['cTemp', 'cLoad']) $(id).addEventListener('wheel', e => {
   panTo(Math.max(cFirst() + logWin, curEnd() + d / 400 * logWin));   // ~400 px of scroll = one window
 }, { passive: false });
 $('csv').onclick = () => {
-  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh',
+  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh,brake',
     ...log.map(r => [new Date(r[0] * 1000).toISOString(), r[1] ?? '', r[2] ?? '', r[3], r[4], loadOf(r[3], r[4]).toFixed(1),
-                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? ''].join(','))];
+                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? ''].join(','))];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
   a.download = 'e46_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv'; a.click();
