@@ -88,9 +88,13 @@
   .logbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .logbar button { font-size: 14px; padding: 6px 10px; }
   .logbar button.sel { border-color: var(--text); }
-  .scrollrow { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
-  .scrollrow input { flex: 1; min-width: 0; height: 28px; accent-color: #7d8794; }
-  .scrollrow button { font-size: 14px; padding: 6px 10px; }
+  /* big thumb-sized controls; touch-action stops double-tap zoom when tapping fast */
+  .scrollrow { display: flex; gap: 8px; align-items: center; margin-top: 10px; touch-action: manipulation; }
+  .scrollrow input { flex: 1; min-width: 0; height: 52px; accent-color: #7d8794; touch-action: manipulation; }
+  .scrollrow input::-webkit-slider-thumb { transform: scale(1.8); }
+  .scrollrow button { font-size: 22px; min-width: 60px; height: 52px; padding: 0 12px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  #panLive { font-size: 15px; }
+  html { touch-action: manipulation; }   /* no double-tap zoom anywhere; pinch zoom still works */
   .scrollrow button.sel { border-color: var(--text); }
   .scrollrow.hidden { display: none; }
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin: 8px 0 2px; }
