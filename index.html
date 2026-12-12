@@ -88,12 +88,10 @@
   .logbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .logbar button { font-size: 14px; padding: 6px 10px; }
   .logbar button.sel { border-color: var(--text); }
-  /* big thumb-sized controls; touch-action stops double-tap zoom when tapping fast */
-  .scrollrow { display: flex; gap: 8px; align-items: center; margin-top: 10px; touch-action: manipulation; }
-  .scrollrow input { flex: 1; min-width: 0; height: 52px; accent-color: #7d8794; touch-action: manipulation; }
-  .scrollrow input::-webkit-slider-thumb { transform: scale(1.8); }
-  .scrollrow button { font-size: 22px; min-width: 60px; height: 52px; padding: 0 12px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-  #panLive { font-size: 15px; }
+  /* normal-size controls (double-tap zoom is off page-wide, so fast taps are fine) */
+  .scrollrow { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  .scrollrow input { flex: 1; min-width: 0; height: 32px; accent-color: #7d8794; }
+  .scrollrow button { font-size: 14px; padding: 6px 10px; user-select: none; -webkit-user-select: none; }
   html { touch-action: manipulation; }   /* no double-tap zoom anywhere; pinch zoom still works */
   .logbox canvas { touch-action: pan-y; cursor: grab; }   /* sideways drags go to the chart scroll, up/down scrolls the page */
   .scrollrow button.sel { border-color: var(--text); }
