@@ -29,6 +29,7 @@
   .rpmbox { background: var(--panel); border-radius: 14px; padding: 12px 14px 14px; }
   .rpmrow { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   #rpm { font-size: clamp(56px, 17vw, 120px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  #rpm:not(.off) { display: inline-block; min-width: 4ch; text-align: right; }   /* 4-digit slot: 950 -> 1050 doesn't shove the label (owner 12 Dec) */
   #rpm.off { font-size: clamp(32px, 9vw, 64px); color: var(--dim); }
   #rpm.off + .unit { display: none; }
   .unit { color: var(--dim); font-size: 16px; margin-left: 6px; }
@@ -330,6 +331,13 @@ async function connectGatt() {
     cmdChr = await svc.getCharacteristic(CMD);
   } catch (e) { showMsg('Board firmware has no TPMS/peaks yet.'); }
   dlogStart(svc).catch(() => {});                                     // board drive log (firmware from 12 Dec on)
+  try {                                                               // raw ASC wheel speeds (0x1F0), firmware 12 Dec on
+    const wh = await svc.getCharacteristic(WHL);
+    wh.addEventListener('characteristicvaluechanged', e => {
+      const v = e.target.value; whlHex = v.byteLength >= 9 && v.getUint8(8) ?
+        Array.from(new Uint8Array(v.buffer, v.byteOffset, 8), x => x.toString(16).padStart(2, '0')).join('') : null; });
+    await wh.startNotifications();
+  } catch (e) { whlHex = null; }
   setStatus('Connected: ' + (device.name || 'E46'), 'on');
   $('connect').classList.add('hidden'); showMsg('');
   keepAwake();
@@ -340,6 +348,8 @@ async function connectGatt() {
 // time of this power-up), then "LOG <next index>"; it notifies 'S' start, 'B' boot->unix, 'D' records, 'E' end.
 // Record layout: see bridge_standalone "drive log on the board".
 const DLOG = 'e46e0006-7c1a-4b8e-9f3a-5d2c8b1a0e46', DL_CUR_KEY = 'e46dlogCur';
+const WHL = 'e46e0007-7c1a-4b8e-9f3a-5d2c8b1a0e46';   // raw 0x1F0 wheel speeds, being verified (owner 12 Dec)
+let whlHex = null;
 let dl = null, dlTries = 0, dlNote = '';
 const enc = s => new TextEncoder().encode(s);
 async function dlogStart(svc) {
@@ -529,8 +539,10 @@ setInterval(() => {
   log.push([Math.round(Date.now() / 100) / 10, lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
             lastD.dme2Ok ? Math.round(lastD.coolant * 10) / 10 : null, lastD.rpm, lastD.dme2Ok ? lastD.thr : 0,
             lastD.gear === undefined ? 255 : lastD.gear,                  // [5] gear: 0 N, 1-6, 7 R, 255 unknown
-            lastD.spdOk ? Math.round(lastD.speed) : null,                 // [6] km/h (missing in logs before 12 Dec)
-            lastD.brake == null ? null : (lastD.brake ? 1 : 0)]);         // [7] brake pedal 1/0 (null = firmware without brake)
+            lastD.spdOk ? Math.round(lastD.speed * 10) / 10 : null,                // [6] km/h (missing in logs before 12 Dec)
+            lastD.brake == null ? null : (lastD.brake ? 1 : 0),           // [7] brake pedal 1/0 (null = firmware without brake)
+            null,                                                         // [8] time estimated (board rows only)
+            whlHex]);                                                     // [9] raw ASC 0x1F0 wheel speeds (hex, null = none)
   if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
   drawLog();
 }, Math.round(1000 / LOG_HZ));
@@ -826,9 +838,12 @@ for (const id of ['cTemp', 'cLoad']) $(id).addEventListener('wheel', e => {
   panTo(Math.max(cFirst() + logWin, curEnd() + d / 400 * logWin));   // ~400 px of scroll = one window
 }, { passive: false });
 $('csv').onclick = () => {
-  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh,brake',
+  // wheel columns: raw 0x1F0 hex + each wheel's u16 (little-endian, bytes 0-1 FL?, 2-3 FR?, 4-5 RL?, 6-7 RR?) - decode not verified yet
+  const w16 = (h, i) => h ? parseInt(h.slice(i * 4 + 2, i * 4 + 4) + h.slice(i * 4, i * 4 + 2), 16) : '';
+  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh,brake,whl_raw,w0,w1,w2,w3',
     ...log.map(r => [new Date(r[0] * 1000).toISOString(), r[1] ?? '', r[2] ?? '', r[3], r[4], loadOf(r[3], r[4]).toFixed(1),
-                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? ''].join(','))];
+                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? '',
+                     r[9] ?? '', w16(r[9], 0), w16(r[9], 1), w16(r[9], 2), w16(r[9], 3)].join(','))];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
   a.download = 'e46_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv'; a.click();
