@@ -88,6 +88,11 @@
   .logbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .logbar button { font-size: 14px; padding: 6px 10px; }
   .logbar button.sel { border-color: var(--text); }
+  .scrollrow { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+  .scrollrow input { flex: 1; min-width: 0; height: 28px; accent-color: #7d8794; }
+  .scrollrow button { font-size: 14px; padding: 6px 10px; }
+  .scrollrow button.sel { border-color: var(--text); }
+  .scrollrow.hidden { display: none; }
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin: 8px 0 2px; }
   .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
   .ctitle { font-size: 13px; color: var(--dim); margin-top: 8px; }
@@ -174,7 +179,7 @@
 <h2>Temps vs load</h2>
 <section class="logbox" id="logbox">
   <div class="logbar">
-    <button data-win="300">5 min</button><button data-win="900" class="sel">15 min</button>
+    <button data-win="60" class="sel">1 min</button><button data-win="300">5 min</button><button data-win="900">15 min</button>
     <button data-win="3600">1 h</button><button data-win="0">All</button>
     <span id="logInfo"></span>
   </div>
@@ -182,6 +187,12 @@
   <canvas id="cTemp" data-h="170"></canvas>
   <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline). Dashed lines = gear changes (number = new gear)</div>
   <canvas id="cLoad" data-h="90"></canvas>
+  <div class="scrollrow" id="scrollRow">
+    <button id="panL" aria-label="Back in time">◀</button>
+    <input type="range" id="pan" min="0" max="1" step="1" value="1" aria-label="Scroll the log timeline">
+    <button id="panR" aria-label="Forward in time">▶</button>
+    <button id="panLive" class="sel">Live</button>
+  </div>
   <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="clearLog">Clear log</button></div>
   <div id="tip" class="hidden"></div>
 </section>
@@ -416,7 +427,8 @@ $('demo').onclick = () => {
 const OIL_C = '#e8742a', COOL_C = '#3b8fe0', LOAD_C = '#9aa3ad';   // validated vs dark surface (CVD dE >= 24)
 const LOG_KEY = 'e46log', LOG_MAX = 6 * 3600;
 let log = []; try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { log = []; }
-let lastD = null, logWin = 900, hoverX = null;
+let lastD = null, logWin = 60, hoverX = null;
+let logEnd = null;                     // right edge of the view (unix s); null = follow live
 const origRender = render;
 render = d => { lastD = d; origRender(d); };
 const loadOf = (rpm, thr) => Math.min(100, thr * rpm / 6500);
@@ -437,10 +449,33 @@ demoBtn.onclick = () => { if (!demoTimer) { saveLog(); log = []; } demoClick(); 
 setInterval(saveLog, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveLog(); });
 
+// Visible window: [t0, t1]. With a window size, the axis is always that wide (1 min = 1 min even at the start)
+// and t1 = logEnd when scrolled back, else the newest sample.
 function view() {
-  if (!log.length) return [];
-  const t1 = log[log.length - 1][0];
-  return logWin ? log.filter(r => r[0] > t1 - logWin) : log;
+  if (!log.length) return { rows: [], t0: 0, t1: 0 };
+  const first = log[0][0], last = log[log.length - 1][0];
+  if (!logWin) return { rows: log, t0: first, t1: Math.max(last, first + 1) };
+  let t1 = logEnd == null ? last : Math.min(last, Math.max(first + logWin, logEnd));
+  if (t1 >= last) { logEnd = null; t1 = last; }
+  const t0 = t1 - logWin;
+  return { rows: log.filter(r => r[0] >= t0 && r[0] <= t1), t0, t1 };
+}
+
+// Scroll bar: hidden for "All" or when the whole log fits in the window.
+function syncPan(v) {
+  const row = $('scrollRow'), s = $('pan');
+  const first = log.length ? log[0][0] : 0, last = log.length ? log[log.length - 1][0] : 0;
+  const can = logWin && log.length && last - first > logWin;
+  row.classList.toggle('hidden', !can);
+  if (!can) return;
+  s.min = first + logWin; s.max = last; s.value = v.t1;
+  $('panLive').classList.toggle('sel', logEnd == null);
+  $('panLive').textContent = logEnd == null ? 'Live' : 'Back to live';
+}
+function panTo(t) {
+  if (!log.length) return;
+  logEnd = t >= log[log.length - 1][0] ? null : t;
+  hoverX = null; drawLog();
 }
 
 function setupCanvas(c) {
@@ -465,7 +500,9 @@ function gearMarks(rows) {
   return out;
 }
 
-function drawChart(c, rows, series, yMin, yMax, yStep, unit, fill, marks) {
+const TICK_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
+function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks) {
+  const rows = v.rows;
   const { g, w, h } = setupCanvas(c);
   const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
   g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
@@ -475,11 +512,20 @@ function drawChart(c, rows, series, yMin, yMax, yStep, unit, fill, marks) {
     g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText(v + unit, PAD.l - 5, y);
   }
   if (rows.length < 2) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText('Recording starts when connected (1 sample/s)', w / 2, h / 2); return null; }
-  const t0 = rows[0][0], t1 = rows[rows.length - 1][0], span = Math.max(1, t1 - t0);
+  const t0 = v.t0, t1 = v.t1, span = Math.max(1, t1 - t0);
   const X = t => PAD.l + (t - t0) / span * pw, Y = v => PAD.t + ph - (Math.min(yMax, Math.max(yMin, v)) - yMin) / (yMax - yMin) * ph;
-  g.fillStyle = '#7d8794'; g.textAlign = 'left'; g.textBaseline = 'top';
-  const fmt = t => new Date(t * 1000).toTimeString().slice(0, 5);
-  g.fillText(fmt(t0), PAD.l, h - PAD.b + 4); g.textAlign = 'right'; g.fillText(fmt(t1), w - PAD.r, h - PAD.b + 4);
+  // time ticks: ~5 per chart, on round clock times (10 s steps for 1 min, 1 min for 5 min, ...)
+  const step = TICK_STEPS.find(s => span / s <= 6) || 7200;
+  const secs = step < 60;
+  g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.textBaseline = 'top';
+  let labelEnd = -1e9;
+  for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
+    const x = X(t);
+    g.strokeStyle = '#1c2027'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
+    const s = new Date(t * 1000).toTimeString().slice(0, secs ? 8 : 5);
+    const tw = g.measureText(s).width / 2;
+    if (x - tw >= 0 && x + tw <= w && x - tw >= labelEnd + 8) { g.fillText(s, x, h - PAD.b + 4); labelEnd = x + tw; }   // phone: skip overlapping labels
+  }
   for (const s of series) {
     g.strokeStyle = s.color; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
     let pen = false, lastPt = null;
@@ -491,7 +537,7 @@ function drawChart(c, rows, series, yMin, yMax, yStep, unit, fill, marks) {
       pen = true; lastPt = [r[0], v];
     }
     g.stroke();
-    if (fill) { g.lineTo(X(t1), Y(yMin)); g.lineTo(X(t0), Y(yMin)); g.closePath(); g.fillStyle = s.color + '33'; g.fill(); }
+    if (fill && lastPt) { g.lineTo(X(lastPt[0]), Y(yMin)); g.lineTo(X(rows[0][0]), Y(yMin)); g.closePath(); g.fillStyle = s.color + '33'; g.fill(); }
     if (lastPt && s.label) {                                         // direct end label in text ink
       g.fillStyle = '#e8ecf1'; g.textAlign = 'left'; g.textBaseline = 'middle';
       g.fillText(Math.round(lastPt[1]) + unit, X(lastPt[0]) + 5, Y(lastPt[1]));
@@ -502,7 +548,7 @@ function drawChart(c, rows, series, yMin, yMax, yStep, unit, fill, marks) {
     g.font = 'bold 12px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
     let lastLx = -1e9;
     for (const m of marks) {
-      if (m.t < t0) continue;
+      if (m.t < t0 || m.t > t1) continue;
       const x = X(m.t);
       g.beginPath(); g.moveTo(x, PAD.t + 14); g.lineTo(x, PAD.t + ph); g.stroke();
       if (x - lastLx >= 20) { g.fillStyle = '#e8ecf1'; g.fillText(m.label, x, PAD.t); lastLx = x; }   // skip labels that would collide
@@ -517,14 +563,16 @@ function drawChart(c, rows, series, yMin, yMax, yStep, unit, fill, marks) {
 }
 
 function drawLog() {
-  const rows = view();
+  const v = view(), rows = v.rows;
+  syncPan(v);
   const info = $('logInfo');
-  info.textContent = log.length ? `${Math.round(log.length / 60)} min recorded` : '';
-  const geo = drawChart($('cTemp'), rows, [
+  info.textContent = !log.length ? '' : `${Math.round(log.length / 60)} min recorded` +
+    (logEnd != null ? ` · viewing ${Math.round((log[log.length - 1][0] - v.t1) / 60)} min ago` : '');
+  const geo = drawChart($('cTemp'), v, [
     { color: OIL_C, label: true, get: r => r[1] }, { color: COOL_C, label: true, get: r => r[2] }], 20, 140, 30, '°');
-  drawChart($('cLoad'), rows, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], 0, 100, 50, '%', true, gearMarks(rows));
+  drawChart($('cLoad'), v, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], 0, 100, 50, '%', true, gearMarks(rows));
   const tip = $('tip');
-  if (!geo || hoverX == null) { tip.classList.add('hidden'); return; }
+  if (!geo || hoverX == null || !rows.length) { tip.classList.add('hidden'); return; }
   const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
   let best = rows[0]; for (const r of rows) if (Math.abs(r[0] - tt) < Math.abs(best[0] - tt)) best = r;
   tip.innerHTML = `<b>${new Date(best[0] * 1000).toTimeString().slice(0, 8)}</b><br>` +
@@ -547,6 +595,18 @@ for (const id of ['cTemp', 'cLoad']) {
 document.querySelectorAll('[data-win]').forEach(b => b.onclick = () => {
   logWin = +b.dataset.win; document.querySelectorAll('[data-win]').forEach(x => x.classList.toggle('sel', x === b)); drawLog();
 });
+// Scrolling the timeline: drag the bar, ◀ ▶ = half a window, trackpad / shift+wheel sideways on the charts.
+$('pan').addEventListener('input', e => panTo(+e.target.value));
+const curEnd = () => logEnd == null ? (log.length ? log[log.length - 1][0] : 0) : logEnd;
+$('panL').onclick = () => panTo(Math.max(log[0][0] + logWin, curEnd() - logWin / 2));
+$('panR').onclick = () => panTo(curEnd() + logWin / 2);
+$('panLive').onclick = () => panTo(Infinity);
+for (const id of ['cTemp', 'cLoad']) $(id).addEventListener('wheel', e => {
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? e.deltaY : 0);
+  if (!d || !logWin || !log.length) return;
+  e.preventDefault();
+  panTo(Math.max(log[0][0] + logWin, curEnd() + d / 400 * logWin));   // ~400 px of scroll = one window
+}, { passive: false });
 $('csv').onclick = () => {
   const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear',
     ...log.map(r => [new Date(r[0] * 1000).toISOString(), r[1] ?? '', r[2] ?? '', r[3], r[4], loadOf(r[3], r[4]).toFixed(1),
