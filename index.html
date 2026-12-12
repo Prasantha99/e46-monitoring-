@@ -250,6 +250,11 @@ function setStatus(text, state) { $('status').textContent = text; $('dot').class
 function showMsg(t) { $('msg').textContent = t; $('msg').classList.toggle('hidden', !t); }
 
 function gearTxt(g) { return g === 0 ? 'N' : g === 7 ? 'R' : g === 8 ? 'C' : String(g); }
+// ZF GS6-37BZ ratios (same as the firmware's gear detection, GEAR_K 28.7 rpm per km/h per unit ratio).
+// Used to estimate speed for log rows recorded without it (before 12 Dec): km/h ~ rpm / (ratio x 28.7).
+const GS6_RATIO = [0, 4.350, 2.496, 1.665, 1.234, 1.000, 0.851, 3.926];
+const speedTxt = r => r[6] != null ? r[6] + ' km/h'
+  : (r[5] >= 1 && r[5] <= 7 && r[3] > 0) ? '≈' + Math.round(r[3] / (GS6_RATIO[r[5]] * 28.7)) + ' km/h' : '-- km/h';
 function render(d) {
   const pct = v => Math.max(0, Math.min(100, v / MAX_RPM * 100)) + '%';
   const engineOff = d.rpmOk && d.rpm < 100;              // DME still sends 0x316 with ignition on, engine stopped
@@ -458,10 +463,11 @@ demoBtn.onclick = () => { if (!demoTimer) { saveLog(); log = []; } demoClick(); 
 setInterval(saveLog, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveLog(); });
 
-// "Drive time": the log only records while connected, so between drives there are hours with no data.
-// The chart axis runs on drive time: any gap over GAP_MAX is squeezed to GAP_SHOW seconds, so one drive
-// runs straight into the next (a solid line marks each join). cs[i] = drive time of log[i].
-const GAP_MAX = 120, GAP_SHOW = 10;
+// "Drive time": the log only records while the page is open and connected (Bluefy stops when you leave
+// the app), so there are holes from seconds to days. The chart axis runs on drive time: EVERY hole over
+// GAP_MAX is squeezed to GAP_SHOW, so recorded stretches sit side by side (a line marks each join).
+// cs[i] = drive time of log[i].
+const GAP_MAX = 3, GAP_SHOW = 1;
 let cCache = { n: 0, first: null, cs: [] };
 function cTimes() {
   const n = log.length, f = n ? log[0][0] : null;
@@ -569,13 +575,16 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake) {
       if (x - tw >= 0 && x + tw <= w && x - tw >= labelEnd + 8) { g.fillText(s, x, h - PAD.b + 4); labelEnd = x + tw; }   // phone: skip overlapping labels
     }
   });
-  // joins between drives: solid line; the temp chart also says how long the gap was
+  // joins where a hole was cut out: thin line for short holes (app left for a moment), solid line + "gap"
+  // label on the temp chart for holes of a minute or more (labels that would overlap are skipped)
+  let gapLabelEnd = -1e9;
   for (let k = 1; k < segs.length; k++) {
-    const a = segs[k][0], x = X((rc[a - 1] + rc[a]) / 2);
-    g.strokeStyle = '#5b6470'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
-    if (!marks) {
+    const a = segs[k][0], x = X((rc[a - 1] + rc[a]) / 2), gap = rows[a][0] - rows[a - 1][0], big = gap >= 60;
+    g.strokeStyle = big ? '#5b6470' : '#3a414c'; g.lineWidth = big ? 2 : 1;
+    g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
+    if (!marks && big && x + 3 >= gapLabelEnd + 4) {
       g.save(); g.font = '10px system-ui, sans-serif'; g.fillStyle = '#7d8794'; g.textAlign = 'left'; g.textBaseline = 'top';
-      g.fillText('gap ' + gapTxt(rows[a][0] - rows[a - 1][0]), x + 3, PAD.t); g.restore();
+      const s = 'gap ' + gapTxt(gap); g.fillText(s, x + 3, PAD.t); gapLabelEnd = x + 3 + g.measureText(s).width; g.restore();
     }
   }
   for (const s of series) {
@@ -586,7 +595,7 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake) {
       const v = s.get(r);
       if (v == null) { pen = false; return; }
       const x = X(rc[i]), y = Y(v);
-      if (!pen || r[0] - lastReal > 5) { g.moveTo(x, y); run = []; runs.push(run); } else g.lineTo(x, y);   // real gap > 5 s = break the line
+      if (!pen || r[0] - lastReal > GAP_MAX) { g.moveTo(x, y); run = []; runs.push(run); } else g.lineTo(x, y);   // hole = break the line
       run.push([x, y]);
       pen = true; lastPt = [rc[i], v]; lastReal = r[0];
     });
@@ -612,7 +621,7 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake) {
     while (i < rows.length) {
       if (rows[i][7] !== 1) { i++; continue; }
       let j = i;
-      while (j + 1 < rows.length && rows[j + 1][7] === 1 && rows[j + 1][0] - rows[j][0] <= 5) j++;
+      while (j + 1 < rows.length && rows[j + 1][7] === 1 && rows[j + 1][0] - rows[j][0] <= GAP_MAX) j++;
       const xa = X(rc[i]), xb = Math.max(xa + 2, X(rc[j] + 1));     // each sample covers its 1 s; at least 2 px wide
       g.fillRect(xa, y0, xb - xa, y1 - y0);
       i = j + 1;
@@ -656,7 +665,7 @@ function drawLog() {
   const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
   let bi = 0; v.rc.forEach((c, i) => { if (Math.abs(c - tt) < Math.abs(v.rc[bi] - tt)) bi = i; });
   const best = rows[bi];
-  tip.innerHTML = `<b>${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${best[6] == null ? '--' : best[6]} km/h</b><br>` +
+  tip.innerHTML = `<b>${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)}</b><br>` +
     `<i style="background:${OIL_C}"></i>Oil ${best[1] == null ? '--' : (+best[1]).toFixed(1)} °C<br><i style="background:${COOL_C}"></i>Coolant ${best[2] == null ? '--' : (+best[2]).toFixed(1)} °C<br>` +
     `<i style="background:${LOAD_C}"></i>Load ${Math.round(loadOf(best[3], best[4]))} %<br>${best[3]} rpm · throttle ${best[4]} %` +
     (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
