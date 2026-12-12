@@ -329,9 +329,84 @@ async function connectGatt() {
     renderTyres(await tp.readValue()); renderPeaks(await pk.readValue());
     cmdChr = await svc.getCharacteristic(CMD);
   } catch (e) { showMsg('Board firmware has no TPMS/peaks yet.'); }
+  dlogStart(svc).catch(() => {});                                     // board drive log (firmware from 12 Dec on)
   setStatus('Connected: ' + (device.name || 'E46'), 'on');
   $('connect').classList.add('hidden'); showMsg('');
   keepAwake();
+}
+
+// ---- drive log from the board: fills the holes while the page was closed (Bluefy stops when you leave it) ----
+// Board records 1 sample/s while the engine runs. On connect: write "TIME <unix>" (so the board knows the real
+// time of this power-up), then "LOG <next index>"; it notifies 'S' start, 'B' boot->unix, 'D' records, 'E' end.
+// Record layout: see bridge_standalone "drive log on the board".
+const DLOG = 'e46e0006-7c1a-4b8e-9f3a-5d2c8b1a0e46', DL_CUR_KEY = 'e46dlogCur';
+let dl = null, dlTries = 0, dlNote = '';
+const enc = s => new TextEncoder().encode(s);
+async function dlogStart(svc) {
+  if (!cmdChr) return;
+  let ch; try { ch = await svc.getCharacteristic(DLOG); } catch (e) { return; }   // older firmware: nothing to do
+  ch.addEventListener('characteristicvaluechanged', e => dlogPacket(e.target.value));
+  await ch.startNotifications();
+  await cmdChr.writeValue(enc('TIME ' + Math.floor(Date.now() / 1000)));
+  dlTries = 0; dlogRequest();
+}
+function dlogRequest() {
+  const cur = +(localStorage.getItem(DL_CUR_KEY) || 0);
+  dlNote = 'reading board log…'; drawLog();
+  cmdChr.writeValue(enc('LOG ' + cur)).catch(() => { dlNote = ''; });
+}
+function dlogPacket(dv) {
+  const type = String.fromCharCode(dv.getUint8(0));
+  if (type === 'S') { dl = { end: dv.getUint32(5, true), boots: {}, recs: [], seq: 0, bad: false }; return; }
+  if (!dl) return;
+  if (type === 'B') dl.boots[dv.getUint16(1, true)] = dv.getUint32(3, true);
+  else if (type === 'D') {
+    const s = dv.getUint8(1); if (s !== dl.seq) dl.bad = true; dl.seq = (s + 1) & 255;
+    for (let o = 2; o + 8 <= dv.byteLength; o += 8) dl.recs.push(new Uint8Array(dv.buffer.slice(dv.byteOffset + o, dv.byteOffset + o + 8)));
+  } else if (type === 'E') {
+    const d = dl; dl = null;
+    if (d.bad && ++dlTries <= 2) { setTimeout(dlogRequest, 1500); return; }       // a packet went missing: ask again
+    const added = dlogMerge(d);
+    localStorage.setItem(DL_CUR_KEY, String(dv.getUint32(1, true)));
+    dlNote = added ? `+${Math.round(added / 60)} min from board` : ''; drawLog();
+    if (added) setTimeout(() => { dlNote = ''; drawLog(); }, 8000);
+  }
+}
+function dlogMerge(d) {
+  const known = [], groups = []; let boot = null, grp = null;
+  for (const r of d.recs) {
+    const dv = new DataView(r.buffer), t = dv.getUint16(0, true);
+    if (t === 0xFFFE) { boot = dv.getUint16(2, true); grp = null; continue; }   // power-up / sector header
+    if (t === 0xFFFF || boot == null) continue;
+    const b = i => dv.getUint8(i), brakeKnown = b(6) & 0x10;
+    const row = [t, b(2) ? b(2) / 2 + 10 : null, b(3) ? b(3) / 2 + 10 : null, b(4) * 32, b(5) & 0x7F,
+                 (b(6) & 0x0F) === 15 ? 255 : b(6) & 0x0F, b(7) === 255 ? null : b(7), brakeKnown ? (b(5) >> 7) : null];
+    const u0 = d.boots[boot];
+    if (u0 != null) { row[0] += u0; known.push(row); }
+    else { if (!grp) { grp = { at: known.length, rows: [] }; groups.push(grp); } grp.rows.push(row); }
+  }
+  // power-ups where the page never connected have no clock: place them just before the next known drive
+  let prevAt = null, prevStart = null;
+  for (let k = groups.length - 1; k >= 0; k--) {
+    const g = groups[k];
+    let limit = g.at < known.length ? known[g.at][0] : Math.floor(Date.now() / 1000);
+    if (prevAt === g.at && prevStart != null) limit = Math.min(limit, prevStart);
+    const shift = limit - 60 - g.rows[g.rows.length - 1][0];
+    for (const r of g.rows) { r[0] += shift; r[8] = 1; }                    // [8] = time estimated
+    prevAt = g.at; prevStart = g.rows[0][0];
+  }
+  const have = new Set(log.map(r => r[0]));
+  let added = 0;
+  for (const r of known.concat(...groups.map(g => g.rows))) {
+    if (have.has(r[0]) || have.has(r[0] - 1) || have.has(r[0] + 1)) continue;   // the page already has this second (+-1 s clock slack)
+    log.push(r); added++;                                                         // (only compared with the page's own rows)
+  }
+  if (added) {
+    log.sort((a, b) => a[0] - b[0]);
+    if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
+    cCache = { n: 0, first: null, cs: [] }; saveLog();
+  }
+  return added;
 }
 
 async function reconnectLoop() {
@@ -652,7 +727,7 @@ function drawLog() {
   const info = $('logInfo');
   const hm = t => new Date(t * 1000).toTimeString().slice(0, 5);
   const day = t => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  info.textContent = !log.length ? '' : `${Math.round(log.length / 60)} min recorded` +
+  info.textContent = (dlNote ? dlNote + ' · ' : '') + (!log.length ? '' : `${Math.round(log.length / 60)} min recorded`) +
     (logEnd != null && rows.length ? (() => {
       const a = rows[0][0], b = rows[rows.length - 1][0];
       return day(a) === day(b) ? ` · viewing ${hm(a)}–${hm(b)} ${day(b)}` : ` · viewing ${day(a)} ${hm(a)} – ${day(b)} ${hm(b)}`;
@@ -665,7 +740,7 @@ function drawLog() {
   const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
   let bi = 0; v.rc.forEach((c, i) => { if (Math.abs(c - tt) < Math.abs(v.rc[bi] - tt)) bi = i; });
   const best = rows[bi];
-  tip.innerHTML = `<b>${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)}</b><br>` +
+  tip.innerHTML = `<b>${best[8] ? '≈' : ''}${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)}</b><br>` +
     `<i style="background:${OIL_C}"></i>Oil ${best[1] == null ? '--' : (+best[1]).toFixed(1)} °C<br><i style="background:${COOL_C}"></i>Coolant ${best[2] == null ? '--' : (+best[2]).toFixed(1)} °C<br>` +
     `<i style="background:${LOAD_C}"></i>Load ${Math.round(loadOf(best[3], best[4]))} %<br>${best[3]} rpm · throttle ${best[4]} %` +
     (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
