@@ -95,6 +95,7 @@
   .scrollrow button { font-size: 22px; min-width: 60px; height: 52px; padding: 0 12px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
   #panLive { font-size: 15px; }
   html { touch-action: manipulation; }   /* no double-tap zoom anywhere; pinch zoom still works */
+  .logbox canvas { touch-action: pan-y; cursor: grab; }   /* sideways drags go to the chart scroll, up/down scrolls the page */
   .scrollrow button.sel { border-color: var(--text); }
   .scrollrow.hidden { display: none; }
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin: 8px 0 2px; }
@@ -189,7 +190,7 @@
   </div>
   <div class="legend"><span><i style="background:#e8742a"></i>Oil</span><span><i style="background:#3b8fe0"></i>Coolant</span></div>
   <canvas id="cTemp" data-h="170"></canvas>
-  <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline). Dashed lines = gear changes (number = new gear)</div>
+  <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline). Dashed lines = gear changes (number = new gear). Drag the graphs sideways to scroll, tap for values.</div>
   <canvas id="cLoad" data-h="90"></canvas>
   <div class="scrollrow" id="scrollRow">
     <button id="panL" aria-label="Back in time">◀</button>
@@ -590,11 +591,33 @@ function drawLog() {
   tip.style.left = left + 'px'; tip.style.top = (cr.top - box.top + 4) + 'px';
 }
 
+// On the charts: drag sideways = scroll the timeline (finger follows the graph, so 1 min across the
+// screen is ~0.2 s per pixel); a tap without dragging = crosshair + values. Up/down still scrolls the page.
+let drag = null;                       // { id, x0, end0, moved }
 for (const id of ['cTemp', 'cLoad']) {
   const c = $(id);
-  const move = e => { const p = e.touches ? e.touches[0] : e; hoverX = p.clientX - c.getBoundingClientRect().left; drawLog(); };
-  c.addEventListener('pointermove', move); c.addEventListener('pointerdown', move);
-  c.addEventListener('pointerleave', () => { hoverX = null; drawLog(); });
+  const xOf = e => e.clientX - c.getBoundingClientRect().left;
+  c.addEventListener('pointerdown', e => {
+    drag = { id: e.pointerId, x0: e.clientX, end0: curEnd(), moved: false };
+    try { c.setPointerCapture(e.pointerId); } catch (err) {}
+    if (e.pointerType === 'mouse') { hoverX = xOf(e); drawLog(); }
+  });
+  c.addEventListener('pointermove', e => {
+    if (drag && drag.id === e.pointerId) {
+      const dx = e.clientX - drag.x0;
+      if (!drag.moved && Math.abs(dx) < 6) return;                   // small wobble = still a tap
+      if (!logWin || !log.length) return;
+      drag.moved = true; hoverX = null;
+      const secPerPx = logWin / Math.max(50, c.clientWidth - PAD.l - PAD.r);
+      panTo(Math.max(log[0][0] + logWin, drag.end0 - dx * secPerPx)); // drag right = back in time
+    } else if (e.pointerType === 'mouse') { hoverX = xOf(e); drawLog(); }
+  });
+  const end = e => {
+    if (drag && drag.id === e.pointerId && !drag.moved && e.type === 'pointerup') { hoverX = xOf(e); drawLog(); }
+    drag = null;
+  };
+  c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+  c.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !drag) { hoverX = null; drawLog(); } });
 }
 document.querySelectorAll('[data-win]').forEach(b => b.onclick = () => {
   logWin = +b.dataset.win; document.querySelectorAll('[data-win]').forEach(x => x.classList.toggle('sel', x === b)); drawLog();
