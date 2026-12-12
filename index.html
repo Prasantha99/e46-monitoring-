@@ -441,7 +441,8 @@ setInterval(() => {
   if (!live || !lastD || !lastD.rpmOk) return;
   log.push([Math.round(Date.now() / 1000), lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
             lastD.dme2Ok ? Math.round(lastD.coolant * 10) / 10 : null, lastD.rpm, lastD.dme2Ok ? lastD.thr : 0,
-            lastD.gear === undefined ? 255 : lastD.gear]);                // [5] gear: 0 N, 1-6, 7 R, 255 unknown
+            lastD.gear === undefined ? 255 : lastD.gear,                  // [5] gear: 0 N, 1-6, 7 R, 255 unknown
+            lastD.spdOk ? Math.round(lastD.speed) : null]);               // [6] km/h (missing in logs before 12 Dec)
   if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
   drawLog();
 }, 1000);
@@ -452,22 +453,44 @@ demoBtn.onclick = () => { if (!demoTimer) { saveLog(); log = []; } demoClick(); 
 setInterval(saveLog, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveLog(); });
 
-// Visible window: [t0, t1]. With a window size, the axis is always that wide (1 min = 1 min even at the start)
-// and t1 = logEnd when scrolled back, else the newest sample.
+// "Drive time": the log only records while connected, so between drives there are hours with no data.
+// The chart axis runs on drive time: any gap over GAP_MAX is squeezed to GAP_SHOW seconds, so one drive
+// runs straight into the next (a solid line marks each join). cs[i] = drive time of log[i].
+const GAP_MAX = 120, GAP_SHOW = 10;
+let cCache = { n: 0, first: null, cs: [] };
+function cTimes() {
+  const n = log.length, f = n ? log[0][0] : null;
+  if (cCache.first !== f || cCache.n > n) cCache = { n: 0, first: f, cs: [] };   // log replaced / trimmed: rebuild
+  const cs = cCache.cs;
+  for (let i = cs.length; i < n; i++) {
+    if (!i) { cs.push(log[0][0]); continue; }
+    const gap = log[i][0] - log[i - 1][0];
+    cs.push(cs[i - 1] + (gap > GAP_MAX ? GAP_SHOW : gap));
+  }
+  cCache.n = n; return cs;
+}
+const cFirst = () => { const cs = cTimes(); return cs.length ? cs[0] : 0; };
+const cLast = () => { const cs = cTimes(); return cs.length ? cs[cs.length - 1] : 0; };
+const lowerIdx = (a, x) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; };
+
+// Visible window [t0, t1] in drive time. With a window size the axis is always that wide
+// (1 min = 1 min even at the start); t1 = logEnd when scrolled back, else the newest sample.
 function view() {
-  if (!log.length) return { rows: [], t0: 0, t1: 0 };
-  const first = log[0][0], last = log[log.length - 1][0];
-  if (!logWin) return { rows: log, t0: first, t1: Math.max(last, first + 1) };
+  const cs = cTimes();
+  if (!log.length) return { rows: [], rc: [], t0: 0, t1: 0 };
+  const first = cs[0], last = cs[cs.length - 1];
+  if (!logWin) return { rows: log, rc: cs, t0: first, t1: Math.max(last, first + 1) };
   let t1 = logEnd == null ? last : Math.min(last, Math.max(first + logWin, logEnd));
   if (t1 >= last) { logEnd = null; t1 = last; }
   const t0 = t1 - logWin;
-  return { rows: log.filter(r => r[0] >= t0 && r[0] <= t1), t0, t1 };
+  const i0 = lowerIdx(cs, t0), i1 = lowerIdx(cs, t1 + 1e-6);
+  return { rows: log.slice(i0, i1), rc: cs.slice(i0, i1), t0, t1 };
 }
 
 // Scroll bar: hidden for "All" or when the whole log fits in the window.
 function syncPan(v) {
   const row = $('scrollRow'), s = $('pan');
-  const first = log.length ? log[0][0] : 0, last = log.length ? log[log.length - 1][0] : 0;
+  const first = cFirst(), last = cLast();
   const can = logWin && log.length && last - first > logWin;
   row.classList.toggle('hidden', !can);
   if (!can) return;
@@ -477,7 +500,7 @@ function syncPan(v) {
 }
 function panTo(t) {
   if (!log.length) return;
-  logEnd = t >= log[log.length - 1][0] ? null : t;
+  logEnd = t >= cLast() ? null : t;
   hoverX = null; drawLog();
 }
 
@@ -491,17 +514,17 @@ function setupCanvas(c) {
 const PAD = { l: 34, r: 44, t: 8, b: 18 };
 
 // Gear-change markers: one per change between KNOWN gears (the '-' / C while the clutch is in is skipped).
-function gearMarks(rows) {
+function gearMarks(rows, rc) {
   const out = []; let prev = null;
-  for (const r of rows) {
-    const g = r[5]; if (g == null || g === 255 || g === 8) continue;
-    if (prev !== null && g !== prev) {
-      out.push({ t: r[0], label: gearTxt(g) });
-    }
+  rows.forEach((r, i) => {
+    const g = r[5]; if (g == null || g === 255 || g === 8) return;
+    if (prev !== null && g !== prev) out.push({ t: rc[i], label: gearTxt(g) });   // t = drive time
     prev = g;
-  }
+  });
   return out;
 }
+const gapTxt = s => s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`
+                  : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.round(s / 60)}m`;
 
 const TICK_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
 function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks) {
@@ -515,32 +538,59 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks) {
     g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText(v + unit, PAD.l - 5, y);
   }
   if (rows.length < 2) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText('Recording starts when connected (1 sample/s)', w / 2, h / 2); return null; }
-  const t0 = v.t0, t1 = v.t1, span = Math.max(1, t1 - t0);
+  const rc = v.rc, t0 = v.t0, t1 = v.t1, span = Math.max(1, t1 - t0);   // rc = drive time of each row
   const X = t => PAD.l + (t - t0) / span * pw, Y = v => PAD.t + ph - (Math.min(yMax, Math.max(yMin, v)) - yMin) / (yMax - yMin) * ph;
-  // time ticks: ~5 per chart, on round clock times (10 s steps for 1 min, 1 min for 5 min, ...)
+  // drive segments in view (split where the real gap was squeezed)
+  const segs = []; let s0 = 0;
+  for (let i = 1; i <= rows.length; i++)
+    if (i === rows.length || rows[i][0] - rows[i - 1][0] > GAP_MAX) { segs.push([s0, i - 1]); s0 = i; }
+  // time ticks: ~5 per chart, on round clock times (10 s steps for 1 min, 1 min for 5 min, ...), per drive
   const step = TICK_STEPS.find(s => span / s <= 6) || 7200;
   const secs = step < 60;
   g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.textBaseline = 'top';
   let labelEnd = -1e9;
-  for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
-    const x = X(t);
-    g.strokeStyle = '#1c2027'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
-    const s = new Date(t * 1000).toTimeString().slice(0, secs ? 8 : 5);
-    const tw = g.measureText(s).width / 2;
-    if (x - tw >= 0 && x + tw <= w && x - tw >= labelEnd + 8) { g.fillText(s, x, h - PAD.b + 4); labelEnd = x + tw; }   // phone: skip overlapping labels
+  segs.forEach(([a, b], k) => {
+    const off = rows[a][0] - rc[a];                                    // real time = drive time + off
+    const cA = k === 0 ? t0 : rc[a], cB = k === segs.length - 1 ? t1 : rc[b];
+    for (let t = Math.ceil((cA + off) / step) * step; t <= cB + off; t += step) {
+      const x = X(t - off);
+      g.strokeStyle = '#1c2027'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
+      const s = new Date(t * 1000).toTimeString().slice(0, secs ? 8 : 5);
+      const tw = g.measureText(s).width / 2;
+      if (x - tw >= 0 && x + tw <= w && x - tw >= labelEnd + 8) { g.fillText(s, x, h - PAD.b + 4); labelEnd = x + tw; }   // phone: skip overlapping labels
+    }
+  });
+  // joins between drives: solid line; the temp chart also says how long the gap was
+  for (let k = 1; k < segs.length; k++) {
+    const a = segs[k][0], x = X((rc[a - 1] + rc[a]) / 2);
+    g.strokeStyle = '#5b6470'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
+    if (!marks) {
+      g.save(); g.font = '10px system-ui, sans-serif'; g.fillStyle = '#7d8794'; g.textAlign = 'left'; g.textBaseline = 'top';
+      g.fillText('gap ' + gapTxt(rows[a][0] - rows[a - 1][0]), x + 3, PAD.t); g.restore();
+    }
   }
   for (const s of series) {
     g.strokeStyle = s.color; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
-    let pen = false, lastPt = null;
-    for (const r of rows) {
+    let pen = false, lastPt = null, lastReal = 0;
+    const runs = []; let run = null;                                 // unbroken stretches (for the fill)
+    rows.forEach((r, i) => {
       const v = s.get(r);
-      if (v == null) { pen = false; continue; }
-      const x = X(r[0]), y = Y(v);
-      if (!pen || (lastPt && r[0] - lastPt[0] > 5)) g.moveTo(x, y); else g.lineTo(x, y);   // gap > 5 s = break the line
-      pen = true; lastPt = [r[0], v];
-    }
+      if (v == null) { pen = false; return; }
+      const x = X(rc[i]), y = Y(v);
+      if (!pen || r[0] - lastReal > 5) { g.moveTo(x, y); run = []; runs.push(run); } else g.lineTo(x, y);   // real gap > 5 s = break the line
+      run.push([x, y]);
+      pen = true; lastPt = [rc[i], v]; lastReal = r[0];
+    });
     g.stroke();
-    if (fill && lastPt) { g.lineTo(X(lastPt[0]), Y(yMin)); g.lineTo(X(rows[0][0]), Y(yMin)); g.closePath(); g.fillStyle = s.color + '33'; g.fill(); }
+    if (fill) {                                                      // shade under each stretch separately
+      g.fillStyle = s.color + '33';
+      for (const p of runs) {
+        if (p.length < 2) continue;
+        g.beginPath(); g.moveTo(p[0][0], Y(yMin));
+        for (const [x, y] of p) g.lineTo(x, y);
+        g.lineTo(p[p.length - 1][0], Y(yMin)); g.closePath(); g.fill();
+      }
+    }
     if (lastPt && s.label) {                                         // direct end label in text ink
       g.fillStyle = '#e8ecf1'; g.textAlign = 'left'; g.textBaseline = 'middle';
       g.fillText(Math.round(lastPt[1]) + unit, X(lastPt[0]) + 5, Y(lastPt[1]));
@@ -569,22 +619,28 @@ function drawLog() {
   const v = view(), rows = v.rows;
   syncPan(v);
   const info = $('logInfo');
+  const hm = t => new Date(t * 1000).toTimeString().slice(0, 5);
+  const day = t => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   info.textContent = !log.length ? '' : `${Math.round(log.length / 60)} min recorded` +
-    (logEnd != null ? ` · viewing ${Math.round((log[log.length - 1][0] - v.t1) / 60)} min ago` : '');
+    (logEnd != null && rows.length ? (() => {
+      const a = rows[0][0], b = rows[rows.length - 1][0];
+      return day(a) === day(b) ? ` · viewing ${hm(a)}–${hm(b)} ${day(b)}` : ` · viewing ${day(a)} ${hm(a)} – ${day(b)} ${hm(b)}`;
+    })() : '');
   const geo = drawChart($('cTemp'), v, [
     { color: OIL_C, label: true, get: r => r[1] }, { color: COOL_C, label: true, get: r => r[2] }], 20, 140, 30, '°');
-  drawChart($('cLoad'), v, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], 0, 100, 50, '%', true, gearMarks(rows));
+  drawChart($('cLoad'), v, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], 0, 100, 50, '%', true, gearMarks(rows, v.rc));
   const tip = $('tip');
   if (!geo || hoverX == null || !rows.length) { tip.classList.add('hidden'); return; }
   const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
-  let best = rows[0]; for (const r of rows) if (Math.abs(r[0] - tt) < Math.abs(best[0] - tt)) best = r;
-  tip.innerHTML = `<b>${new Date(best[0] * 1000).toTimeString().slice(0, 8)}</b><br>` +
+  let bi = 0; v.rc.forEach((c, i) => { if (Math.abs(c - tt) < Math.abs(v.rc[bi] - tt)) bi = i; });
+  const best = rows[bi];
+  tip.innerHTML = `<b>${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${best[6] == null ? '--' : best[6]} km/h</b><br>` +
     `<i style="background:${OIL_C}"></i>Oil ${best[1] == null ? '--' : (+best[1]).toFixed(1)} °C<br><i style="background:${COOL_C}"></i>Coolant ${best[2] == null ? '--' : (+best[2]).toFixed(1)} °C<br>` +
     `<i style="background:${LOAD_C}"></i>Load ${Math.round(loadOf(best[3], best[4]))} %<br>${best[3]} rpm · throttle ${best[4]} %` +
     (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '');
   tip.classList.remove('hidden');
   const box = $('logbox').getBoundingClientRect(), cr = $('cTemp').getBoundingClientRect();
-  let left = cr.left - box.left + geo.X(best[0]) + 10;
+  let left = cr.left - box.left + geo.X(v.rc[bi]) + 10;
   if (left + tip.offsetWidth > box.width - 4) left -= tip.offsetWidth + 20;
   let top = cr.top - box.top + 4;
   if (hoverSrc === 'cLoad') {                                        // finger is on the load chart: show the values above it
@@ -627,7 +683,7 @@ for (const id of ['cTemp']) {
       if (!logWin || !log.length) return;
       drag.moved = true; hoverX = null;
       const secPerPx = logWin / Math.max(50, c.clientWidth - PAD.l - PAD.r);
-      panTo(Math.max(log[0][0] + logWin, drag.end0 - dx * secPerPx)); // drag right = back in time
+      panTo(Math.max(cFirst() + logWin, drag.end0 - dx * secPerPx)); // drag right = back in time
     } else if (e.pointerType === 'mouse') { hoverSrc = 'cTemp'; hoverX = xOf(e); drawLog(); }
   });
   const end = e => {
@@ -642,20 +698,20 @@ document.querySelectorAll('[data-win]').forEach(b => b.onclick = () => {
 });
 // Scrolling the timeline: drag the bar, ◀ ▶ = half a window, trackpad / shift+wheel sideways on the charts.
 $('pan').addEventListener('input', e => panTo(+e.target.value));
-const curEnd = () => logEnd == null ? (log.length ? log[log.length - 1][0] : 0) : logEnd;
-$('panL').onclick = () => panTo(Math.max(log[0][0] + logWin, curEnd() - logWin / 2));
+const curEnd = () => logEnd == null ? cLast() : logEnd;
+$('panL').onclick = () => panTo(Math.max(cFirst() + logWin, curEnd() - logWin / 2));
 $('panR').onclick = () => panTo(curEnd() + logWin / 2);
 $('panLive').onclick = () => panTo(Infinity);
 for (const id of ['cTemp', 'cLoad']) $(id).addEventListener('wheel', e => {
   const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? e.deltaY : 0);
   if (!d || !logWin || !log.length) return;
   e.preventDefault();
-  panTo(Math.max(log[0][0] + logWin, curEnd() + d / 400 * logWin));   // ~400 px of scroll = one window
+  panTo(Math.max(cFirst() + logWin, curEnd() + d / 400 * logWin));   // ~400 px of scroll = one window
 }, { passive: false });
 $('csv').onclick = () => {
-  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear',
+  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh',
     ...log.map(r => [new Date(r[0] * 1000).toISOString(), r[1] ?? '', r[2] ?? '', r[3], r[4], loadOf(r[3], r[4]).toFixed(1),
-                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5])].join(','))];
+                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? ''].join(','))];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
   a.download = 'e46_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv'; a.click();
