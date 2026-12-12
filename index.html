@@ -368,8 +368,8 @@ function dlogPacket(dv) {
     if (d.bad && ++dlTries <= 2) { setTimeout(dlogRequest, 1500); return; }       // a packet went missing: ask again
     const added = dlogMerge(d);
     localStorage.setItem(DL_CUR_KEY, String(dv.getUint32(1, true)));
-    dlNote = added ? `+${Math.round(added / 60)} min from board` : ''; drawLog();
-    if (added) setTimeout(() => { dlNote = ''; drawLog(); }, 8000);
+    dlNote = added > 0.05 ? `+${added < 1 ? added.toFixed(1) : Math.round(added)} min from board` : ''; drawLog();
+    if (dlNote) setTimeout(() => { dlNote = ''; drawLog(); }, 8000);
   }
 }
 function dlogMerge(d) {
@@ -379,7 +379,7 @@ function dlogMerge(d) {
     if (t === 0xFFFE) { boot = dv.getUint16(2, true); grp = null; continue; }   // power-up / sector header
     if (t === 0xFFFF || boot == null) continue;
     const b = i => dv.getUint8(i), brakeKnown = b(6) & 0x10;
-    const row = [t, b(2) ? b(2) / 2 + 10 : null, b(3) ? b(3) / 2 + 10 : null, b(4) * 32, b(5) & 0x7F,
+    const row = [t + (b(6) >> 5) / 8, b(2) ? b(2) / 2 + 10 : null, b(3) ? b(3) / 2 + 10 : null, b(4) * 32, b(5) & 0x7F,
                  (b(6) & 0x0F) === 15 ? 255 : b(6) & 0x0F, b(7) === 255 ? null : b(7), brakeKnown ? (b(5) >> 7) : null];
     const u0 = d.boots[boot];
     if (u0 != null) { row[0] += u0; known.push(row); }
@@ -395,19 +395,22 @@ function dlogMerge(d) {
     for (const r of g.rows) { r[0] += shift; r[8] = 1; }                    // [8] = time estimated
     prevAt = g.at; prevStart = g.rows[0][0];
   }
-  const have = new Set(log.map(r => r[0]));
-  let added = 0;
+  const have = new Set(log.map(r => Math.round(r[0])));
+  let added = 0; const addedT = [];
   for (const r of known.concat(...groups.map(g => g.rows))) {
-    if (have.has(r[0]) || have.has(r[0] - 1) || have.has(r[0] + 1)) continue;   // the page already has this second (+-1 s clock slack)
-    log.push(r); added++;                                                         // (only compared with the page's own rows)
+    const s = Math.round(r[0]);
+    if (have.has(s) || have.has(s - 1) || have.has(s + 1)) continue;   // the page already has this second (+-1 s clock slack)
+    log.push(r); added++; addedT.push(r[0]);                                                        // (only compared with the page's own rows)
   }
   if (added) {
     log.sort((a, b) => a[0] - b[0]);
     if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
     cCache = { n: 0, first: null, cs: [] }; saveLog();
   }
-  return added;
+  return driveMin(addedT.sort((a, b) => a - b));
 }
+// minutes of recording in a sorted list of times (holes > GAP_MAX don't count); right for 1/s and 3/s rows
+function driveMin(ts) { let s = 0; for (let i = 1; i < ts.length; i++) { const g = ts[i] - ts[i - 1]; if (g <= GAP_MAX) s += g; } return s / 60; }
 
 async function reconnectLoop() {
   while (wantConnected && device && !device.gatt.connected) {
@@ -512,7 +515,7 @@ $('demo').onclick = () => {
 const OIL_C = '#e8742a', COOL_C = '#3b8fe0', LOAD_C = '#9aa3ad';   // validated vs dark surface (CVD dE >= 24)
 const BRAKE_C = '#e5484d';             // brake band below 0 on the load graph (own lane + "brake" label, not colour alone)
 const BRAKE_DEPTH = -30;               // the band fills 0 .. -30 on the load axis (on/off switch, no pressure)
-const LOG_KEY = 'e46log', LOG_MAX = 6 * 3600;
+const LOG_KEY = 'e46log', LOG_HZ = 3, LOG_MAX = 6 * 3600 * LOG_HZ;   // 3 rows/s (owner 12 Dec), 6 h
 let log = []; try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { log = []; }
 let lastD = null, logWin = 60, hoverX = null;
 let logEnd = null;                     // right edge of the view (unix s); null = follow live
@@ -523,15 +526,21 @@ const loadOf = (rpm, thr) => Math.min(100, thr * rpm / 6500);
 setInterval(() => {
   const live = demoTimer || (device && device.gatt.connected);
   if (!live || !lastD || !lastD.rpmOk) return;
-  log.push([Math.round(Date.now() / 1000), lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
+  log.push([Math.round(Date.now() / 100) / 10, lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
             lastD.dme2Ok ? Math.round(lastD.coolant * 10) / 10 : null, lastD.rpm, lastD.dme2Ok ? lastD.thr : 0,
             lastD.gear === undefined ? 255 : lastD.gear,                  // [5] gear: 0 N, 1-6, 7 R, 255 unknown
             lastD.spdOk ? Math.round(lastD.speed) : null,                 // [6] km/h (missing in logs before 12 Dec)
             lastD.brake == null ? null : (lastD.brake ? 1 : 0)]);         // [7] brake pedal 1/0 (null = firmware without brake)
   if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
   drawLog();
-}, 1000);
-const saveLog = () => { if (demoTimer) return; try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); } catch (e) {} };
+}, Math.round(1000 / LOG_HZ));
+const saveLog = () => {                 // phone storage full: drop the oldest 10 % and try again
+  if (demoTimer) return;
+  for (let k = 0; k < 10; k++) {
+    try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); return; }
+    catch (e) { if (log.length < 100) return; log.splice(0, Math.ceil(log.length / 10)); cCache = { n: 0, first: null, cs: [] }; }
+  }
+};
 // Demo never touches the real log: park it while the demo runs, restore it after.
 const demoBtn = $('demo'), demoClick = demoBtn.onclick;
 demoBtn.onclick = () => { if (!demoTimer) { saveLog(); log = []; } demoClick(); };
@@ -727,7 +736,7 @@ function drawLog() {
   const info = $('logInfo');
   const hm = t => new Date(t * 1000).toTimeString().slice(0, 5);
   const day = t => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  info.textContent = (dlNote ? dlNote + ' · ' : '') + (!log.length ? '' : `${Math.round(log.length / 60)} min recorded`) +
+  info.textContent = (dlNote ? dlNote + ' · ' : '') + (!log.length ? '' : `${Math.round((cLast() - cFirst()) / 60)} min recorded`) +
     (logEnd != null && rows.length ? (() => {
       const a = rows[0][0], b = rows[rows.length - 1][0];
       return day(a) === day(b) ? ` · viewing ${hm(a)}–${hm(b)} ${day(b)}` : ` · viewing ${day(a)} ${hm(a)} – ${day(b)} ${hm(b)}`;
