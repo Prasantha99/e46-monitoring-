@@ -829,13 +829,26 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
     if (lastPt && s.label)                                           // direct end label, placed after all lines
       usedY.push({ txt: s.fmt ? s.fmt(lastPt[1]) : Math.round(lastPt[1]) + unit, x: X(lastPt[0]), y0: Y(lastPt[1]), color: s.color });
   }
-  // End labels never overlap (owner 17 Dec): sort by height, push apart to one text line (13 px), keep inside
+  // End labels never overlap (owner 17 Dec): sort by height, centred evenly spaced blocks (13 px), keep inside
   // the plot, and draw a short tick from the line's end to any label that had to move.
   if (usedY.length) {
     const L = usedY.sort((p, q) => p.y0 - q.y0), GAPY = 13, top = PAD.t + 6, bot = PAD.t + ph - 6;
-    L.forEach((l, k) => { l.y = Math.max(l.y0, top, k ? L[k - 1].y + GAPY : -1e9); });
-    for (let k = L.length - 1; k >= 0; k--) L[k].y = Math.min(L[k].y, k < L.length - 1 ? L[k + 1].y - GAPY : bot);
-    L.forEach((l, k) => { if (k && l.y < L[k - 1].y + GAPY) l.y = L[k - 1].y + GAPY; });   // too many for the height: stack down
+    // labels that would collide form a block: evenly spaced (one text line), centred on the average of their
+    // lines' end heights (owner 17 Dec: not all pushed below); blocks that touch merge and re-centre
+    const span = gr => (gr.items.length - 1) * GAPY;
+    const place = gr => { gr.s = Math.max(top, Math.min(bot - span(gr), gr.c - span(gr) / 2)); };
+    let G = L.map(l => ({ items: [l], c: l.y0 })); G.forEach(place);
+    for (let merged = true; merged; ) {
+      merged = false;
+      for (let k = 1; k < G.length; k++) {
+        const a = G[k - 1], b = G[k];
+        if (a.s + span(a) + GAPY > b.s) {
+          const items = a.items.concat(b.items), gr = { items, c: items.reduce((p, l) => p + l.y0, 0) / items.length };
+          place(gr); G.splice(k - 1, 2, gr); merged = true; break;
+        }
+      }
+    }
+    G.forEach(gr => gr.items.forEach((l, i) => { l.y = gr.s + i * GAPY; }));
     g.textAlign = 'left'; g.textBaseline = 'middle';
     for (const l of L) {
       if (Math.abs(l.y - l.y0) > 2) { g.strokeStyle = l.color; g.lineWidth = 1; g.beginPath(); g.moveTo(l.x + 1, l.y0); g.lineTo(l.x + 5, l.y); g.stroke(); }
