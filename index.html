@@ -78,6 +78,12 @@
   .tyre .row { display: flex; justify-content: space-between; color: var(--dim); font-size: 14px; }
   .tyre.alarm { border-color: var(--hot); } .tyre.alarm .psi { color: var(--hot); }
   .tyre.stale .psi { color: var(--dim); }
+  .tyre.warnb { border-color: var(--warn); }
+  .tyre .tyA { font-size: 11px; font-weight: 700; padding: 1px 5px; border-radius: 5px; letter-spacing: .03em; }
+  .tyre .tyA:empty { display: none; }
+  .tyre .tyA.r { background: var(--hot); color: #fff; } .tyre .tyA.a { background: var(--warn); color: #111; }
+  .tyre.punct { animation: tyFlash 1s steps(2) infinite; }
+  @keyframes tyFlash { 50% { border-color: transparent; } }
   .tyre .row .cold { color: var(--cold); } .tyre .row .okc { color: var(--ok); } .tyre .row .warnc { color: var(--warn); } .tyre .row .hotc { color: var(--hot); font-weight: 700; }
   .peaks { background: var(--panel); border-radius: 14px; padding: 8px 12px; }
   .peaks table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -241,7 +247,7 @@ const $ = id => document.getElementById(id);
 let device = null, demoTimer = null, wakeLock = null, wantConnected = false, cmdChr = null;
 
 $('tyres').innerHTML = TYRES.map((t, i) =>
-  `<div class="tyre stale" id="ty${i}"><div class="row"><b>${t}</b></div>
+  `<div class="tyre stale" id="ty${i}"><div class="row"><b>${t}</b><span class="tyA" id="tyA${i}"></span></div>
    <div class="psi" id="tyP${i}">--<small>psi</small></div><div class="row"><span id="tyT${i}">-- °C</span><span id="tyB${i}"></span></div></div>`).join('');
 
 let tyreNow = [null, null, null, null];   // [psi, temp] per wheel while fresh (for the log), else null
@@ -257,7 +263,12 @@ function renderTyres(dv) {
     $('tyT' + i).textContent = never ? 'not heard yet' : temp + ' °C';
     $('tyT' + i).className = never || stale ? '' : bandCls(temp, TYC_BAND);
     $('tyB' + i).textContent = never ? '' : (age === 254 ? '> 4 min ago' : age > 30 ? age + ' s ago' : batt <= 100 ? 'batt ' + batt + '%' : 'now');
-    $('ty' + i).className = 'tyre' + (stale ? ' stale' : '') + (!never && (alarm || psi < LOW_PSI) ? ' alarm' : '');
+    // board tyre alerts (firmware 18 Dec, bytes 20-23): b0 hot >= 40, b1 low vs others, b2 < 26 psi, b3 puncture
+    const al = dv.byteLength >= 24 && !stale ? dv.getUint8(20 + i) : 0;
+    const [aTxt, aCls] = al & 8 ? ['PUNCTURE', 'r'] : al & 4 ? ['VERY LOW', 'r'] : al & 2 ? ['LOW', 'a'] : al & 1 ? ['HOT', 'a'] : ['', ''];
+    $('tyA' + i).textContent = aTxt; $('tyA' + i).className = 'tyA ' + aCls;
+    const red = !never && (alarm || psi < LOW_PSI || (al & 12));
+    $('ty' + i).className = 'tyre' + (stale ? ' stale' : '') + (red ? ' alarm' : al & 3 ? ' warnb' : '') + (al & 8 ? ' punct' : '');
   }
 }
 
@@ -595,7 +606,8 @@ $('demo').onclick = () => {
       shiftTone: rpm >= redline - 150, sim: true, gear: phase === 'shift' ? 255 : spd < 3 ? 0 : gear,
       brake: phase === 'slow' || (phase === 'idle' && spd > 0.5) });
     if (Math.round(t * 10) % 10 === 0) {
-      const tb = new DataView(new ArrayBuffer(20));
+      const tb = new DataView(new ArrayBuffer(24));
+      [0, 1, 2, 4].forEach((fl, i) => tb.setUint8(20 + i, Math.floor(t / 10) % 2 ? fl : [1, 0, 8, 4][i]));   // demo: cycle the 4 alerts
       [[32.4, 38, 100, 2], [32.1, 39, 95, 4], [31.8, 36, 100, 1], [24.6, 35, 90, 3]].forEach(([p, c, b, a], i) => {
         tb.setUint16(i * 5, Math.round((p + Math.sin(t / 5 + i) * 0.3) * 100), true);
         tb.setInt8(i * 5 + 2, c); tb.setUint8(i * 5 + 3, b); tb.setUint8(i * 5 + 4, a);
