@@ -197,6 +197,10 @@
     <button id="panR" aria-label="Forward in time">▶</button>
     <button id="panLive" class="sel">Live</button>
   </div>
+  <div class="legend" style="margin-top:10px"><span><i style="background:#338ced"></i>Left side</span><span><i style="background:#e76624"></i>Right side</span><span>solid = front, dashed = rear</span></div>
+  <canvas id="cTyre" data-h="140"></canvas>
+  <div class="ctitle">Tyre pressures (psi). Below: acceleration (+) and braking (−) in g, from road speed. Cornering g comes once the wheel-speed decode is verified.</div>
+  <canvas id="cG" data-h="100"></canvas>
   <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="clearLog">Clear log</button></div>
   <div id="tip" class="hidden"></div>
 </section>
@@ -219,12 +223,14 @@ $('tyres').innerHTML = TYRES.map((t, i) =>
   `<div class="tyre stale" id="ty${i}"><div class="row"><b>${t}</b></div>
    <div class="psi" id="tyP${i}">--<small>psi</small></div><div class="row"><span id="tyT${i}">-- °C</span><span id="tyB${i}"></span></div></div>`).join('');
 
+let tyreNow = [null, null, null, null];   // [psi, temp] per wheel while fresh (for the log), else null
 function renderTyres(dv) {
   for (let i = 0; i < 4; i++) {
     const o = i * 5, age = dv.getUint8(o + 4), never = age === 255;
     const psi = dv.getUint16(o, true) / 100, temp = dv.getInt8(o + 2), st = dv.getUint8(o + 3);
     const alarm = !!(st & 0x80), batt = st & 0x7f;
     const stale = never || age === 254 || age > STALE_S;
+    tyreNow[i] = stale ? null : [Math.round(psi * 10) / 10, temp];
     $('tyP' + i).innerHTML = (never ? '--' : psi.toFixed(1)) + '<small>psi</small>';
     $('tyT' + i).textContent = never ? 'not heard yet' : temp + ' °C';
     $('tyB' + i).textContent = never ? '' : (age === 254 ? '> 4 min ago' : age > 30 ? age + ' s ago' : batt <= 100 ? 'batt ' + batt + '%' : 'now');
@@ -319,7 +325,9 @@ async function connectGatt() {
   const server = await device.gatt.connect();
   const svc = await server.getPrimaryService(SVC);
   const ch = await svc.getCharacteristic(CHR);
-  ch.addEventListener('characteristicvaluechanged', e => render(parse(e.target.value)));
+  ch.addEventListener('characteristicvaluechanged', e => {
+    const now = Date.now(); if (lastLiveMs && now - lastLiveMs > 5000) dlogCatchUp();   // page was asleep (Bluefy in background): fetch the hole
+    lastLiveMs = now; render(parse(e.target.value)); });
   await ch.startNotifications();
   render(parse(await ch.readValue()));
   try {
@@ -360,6 +368,14 @@ async function dlogStart(svc) {
   await cmdChr.writeValue(enc('TIME ' + Math.floor(Date.now() / 1000)));
   dlTries = 0; dlogRequest();
 }
+// Bluefy keeps the BLE link while it is in the background but pauses the page, so there is no reconnect to trigger
+// the download: ask again whenever the page wakes up or live data resumes after a pause (17 Dec).
+let lastLiveMs = 0, dlCatchMs = 0;
+function dlogCatchUp() {
+  if (!cmdChr || Date.now() - dlCatchMs < 10000) return;          // no board log / just asked
+  if (dl && Date.now() - dl.t0 < 30000) return;                    // download still running (a lost 'E' doesn't block forever)
+  dlCatchMs = Date.now(); dlTries = 0; dlogRequest();
+}
 function dlogRequest() {
   const cur = +(localStorage.getItem(DL_CUR_KEY) || 0);
   dlNote = 'reading board log…'; drawLog();
@@ -367,7 +383,7 @@ function dlogRequest() {
 }
 function dlogPacket(dv) {
   const type = String.fromCharCode(dv.getUint8(0));
-  if (type === 'S') { dl = { end: dv.getUint32(5, true), boots: {}, recs: [], seq: 0, bad: false }; return; }
+  if (type === 'S') { dl = { end: dv.getUint32(5, true), boots: {}, recs: [], seq: 0, bad: false, t0: Date.now() }; return; }
   if (!dl) return;
   if (type === 'B') dl.boots[dv.getUint16(1, true)] = dv.getUint32(3, true);
   else if (type === 'D') {
@@ -453,7 +469,7 @@ $('connect').onclick = async () => {
   } catch (e) {}
 })();
 
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && device && device.gatt.connected) keepAwake(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && device && device.gatt.connected) { keepAwake(); setTimeout(dlogCatchUp, 1500); } });
 
 // Demo: a fake cold-start pull so the layout can be checked without the car.
 function stopDemo() {
@@ -542,7 +558,9 @@ setInterval(() => {
             lastD.spdOk ? Math.round(lastD.speed * 10) / 10 : null,                // [6] km/h (missing in logs before 12 Dec)
             lastD.brake == null ? null : (lastD.brake ? 1 : 0),           // [7] brake pedal 1/0 (null = firmware without brake)
             null,                                                         // [8] time estimated (board rows only)
-            whlHex]);                                                     // [9] raw ASC 0x1F0 wheel speeds (hex, null = none)
+            whlHex,                                                       // [9] raw ASC 0x1F0 wheel speeds (hex, null = none)
+            tyreNow.some(t => t) ? tyreNow.map(t => t ? t[0] : null) : null,   // [10] psi FL FR RL RR (null = not heard / stale)
+            tyreNow.some(t => t) ? tyreNow.map(t => t ? t[1] : null) : null]); // [11] tyre air temp C, same order
   if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
   drawLog();
 }, Math.round(1000 / LOG_HZ));
@@ -634,7 +652,20 @@ const gapTxt = s => s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 864
                   : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.round(s / 60)}m`;
 
 const TICK_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
-function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake) {
+const TYRE_L = '#338ced', TYRE_R = '#e76624', G_C = '#9aa3ad';   // validated on #15181d (blue/orange pair, CVD-safe); axle = dash
+let gAcc = new Map();
+// Longitudinal g from road speed: speed change over ~1 s (3 rows), only inside one unbroken stretch.
+function accelOf(rows) {
+  const m = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]; if (r[6] == null) continue;
+    let j = i; while (j > 0 && r[0] - rows[j - 1][0] <= 1.05 && rows[j - 1][6] != null && rows[j][0] - rows[j - 1][0] <= GAP_MAX) j--;
+    const dt = r[0] - rows[j][0]; if (dt < 0.6) continue;
+    m.set(r, Math.round((r[6] - rows[j][6]) / 3.6 / dt / 9.81 * 100) / 100);
+  }
+  return m;
+}
+function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, emptyMsg) {
   const rows = v.rows;
   const { g, w, h } = setupCanvas(c);
   const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
@@ -648,7 +679,8 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake) {
     const y = PAD.t + ph - (BRAKE_DEPTH * 0.6 - yMin) / (yMax - yMin) * ph;
     g.save(); g.font = '10px system-ui, sans-serif'; g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText('brake', PAD.l - 3, y); g.restore();
   }
-  if (rows.length < 2) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText('Recording starts when connected (1 sample/s)', w / 2, h / 2); return null; }
+  const hasData = rows.length >= 2 && (!emptyMsg || rows.some(r => series.some(s => s.get(r) != null)));
+  if (!hasData) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText(emptyMsg || 'Recording starts when connected (3 samples/s)', w / 2, h / 2); return null; }
   const rc = v.rc, t0 = v.t0, t1 = v.t1, span = Math.max(1, t1 - t0);   // rc = drive time of each row
   const X = t => PAD.l + (t - t0) / span * pw, Y = v => PAD.t + ph - (Math.min(yMax, Math.max(yMin, v)) - yMin) / (yMax - yMin) * ph;
   // drive segments in view (split where the real gap was squeezed)
@@ -683,8 +715,9 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake) {
       const s = 'gap ' + gapTxt(gap); g.fillText(s, x + 3, PAD.t); gapLabelEnd = x + 3 + g.measureText(s).width; g.restore();
     }
   }
+  const usedY = [];
   for (const s of series) {
-    g.strokeStyle = s.color; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+    g.strokeStyle = s.color; g.lineWidth = 2; g.lineJoin = 'round'; g.setLineDash(s.dash || []); g.beginPath();
     let pen = false, lastPt = null, lastReal = 0;
     const runs = []; let run = null;                                 // unbroken stretches (for the fill)
     rows.forEach((r, i) => {
@@ -695,7 +728,7 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake) {
       run.push([x, y]);
       pen = true; lastPt = [rc[i], v]; lastReal = r[0];
     });
-    g.stroke();
+    g.stroke(); g.setLineDash([]);
     if (fill) {                                                      // shade under each stretch separately
       g.fillStyle = s.color + '33';
       for (const p of runs) {
@@ -708,7 +741,11 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake) {
     }
     if (lastPt && s.label) {                                         // direct end label in text ink
       g.fillStyle = '#e8ecf1'; g.textAlign = 'left'; g.textBaseline = 'middle';
-      g.fillText(Math.round(lastPt[1]) + unit, X(lastPt[0]) + 5, Y(lastPt[1]));
+      const txt = s.fmt ? s.fmt(lastPt[1]) : Math.round(lastPt[1]) + unit;
+      let ly = Y(lastPt[1]);
+      for (const u of usedY) if (Math.abs(ly - u) < 11) ly = u + (ly >= u ? 11 : -11);   // nudge labels that would overlap
+      usedY.push(ly);
+      g.fillText(txt, X(lastPt[0]) + 5, ly);
     }
   }
   if (brake) {                                                       // brake pressed: red block from 0 down to BRAKE_DEPTH
@@ -756,6 +793,18 @@ function drawLog() {
   const geo = drawChart($('cTemp'), v, [
     { color: OIL_C, label: true, get: r => r[1] }, { color: COOL_C, label: true, get: r => r[2] }], 20, 140, 30, '°');
   drawChart($('cLoad'), v, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], BRAKE_DEPTH, 100, 50, '%', true, gearMarks(rows, v.rc), true);
+  // tyre chart: left = blue, right = orange; front solid, rear dashed; end label names the wheel
+  let lo = Infinity, hi = -Infinity;
+  for (const r of rows) if (r[10]) for (const p of r[10]) if (p != null) { lo = Math.min(lo, p); hi = Math.max(hi, p); }
+  if (lo === Infinity) { lo = 28; hi = 36; }
+  const pStep = hi - lo > 12 ? 5 : 2;
+  const pMin = Math.floor((lo - 1) / pStep) * pStep, pMax = Math.max(pMin + 2 * pStep, Math.ceil((hi + 1) / pStep) * pStep);
+  drawChart($('cTyre'), v, TYRES.map((t, i) => ({
+    color: i % 2 ? TYRE_R : TYRE_L, dash: i < 2 ? null : [5, 4], label: true,
+    fmt: p => t + ' ' + p.toFixed(1), get: r => r[10] ? r[10][i] : null })), pMin, pMax, pStep, '', false, null, false, 'Tyres show once the sensors are heard');
+  gAcc = accelOf(rows);
+  drawChart($('cG'), v, [{ color: G_C, label: true, fmt: a => (a >= 0 ? '+' : '') + a.toFixed(2) + 'g', get: r => gAcc.get(r) }],
+            -1, 0.5, 0.5, 'g', false, null, false, 'Acceleration shows once speed is recorded');
   const tip = $('tip');
   if (!geo || hoverX == null || !rows.length) { tip.classList.add('hidden'); return; }
   const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
@@ -765,15 +814,17 @@ function drawLog() {
     `<i style="background:${OIL_C}"></i>Oil ${best[1] == null ? '--' : (+best[1]).toFixed(1)} °C<br><i style="background:${COOL_C}"></i>Coolant ${best[2] == null ? '--' : (+best[2]).toFixed(1)} °C<br>` +
     `<i style="background:${LOAD_C}"></i>Load ${Math.round(loadOf(best[3], best[4]))} %<br>${best[3]} rpm · throttle ${best[4]} %` +
     (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
-    (best[7] === 1 ? ` · <b style="color:${BRAKE_C}">BRAKE</b>` : '');
+    (best[7] === 1 ? ` · <b style="color:${BRAKE_C}">BRAKE</b>` : '') +
+    (best[10] ? '<br>' + TYRES.map((t, i) => `${t} ${best[10][i] == null ? '--' : best[10][i].toFixed(1)}`).join(' · ') + ' psi' : '') +
+    (gAcc.get(best) != null ? `<br>${gAcc.get(best) >= 0 ? 'accel +' : 'braking '}${gAcc.get(best).toFixed(2)} g` : '');
   tip.classList.remove('hidden');
   const box = $('logbox').getBoundingClientRect(), cr = $('cTemp').getBoundingClientRect();
   let left = cr.left - box.left + geo.X(v.rc[bi]) + 10;
   if (left + tip.offsetWidth > box.width - 4) left -= tip.offsetWidth + 20;
   left = Math.max(4, Math.min(box.width - tip.offsetWidth - 4, left));   // never off the screen edge
   let top = cr.top - box.top + 4;
-  if (hoverSrc === 'cLoad') {                                        // finger is on the load chart: show the values above it
-    const lr = $('cLoad').getBoundingClientRect();
+  if (hoverSrc !== 'cTemp') {                                        // finger is on a lower chart: show the values above it
+    const lr = $(hoverSrc).getBoundingClientRect();
     top = lr.top - box.top - tip.offsetHeight - 6;
   }
   tip.style.left = left + 'px'; tip.style.top = top + 'px';
@@ -785,11 +836,11 @@ function drawLog() {
 // Up/down swipes still scroll the page on both.
 let drag = null;                       // { id, x0, end0, moved }
 let hoverSrc = 'cTemp';                // which chart the crosshair came from (tooltip placement)
-{
-  const c = $('cLoad');
+for (const id of ['cLoad', 'cTyre', 'cG']) {
+  const c = $(id);
   const xOf = e => e.clientX - c.getBoundingClientRect().left;
   let scrub = null;
-  const at = e => { hoverSrc = 'cLoad'; hoverX = xOf(e); drawLog(); };
+  const at = e => { hoverSrc = id; hoverX = xOf(e); drawLog(); };
   c.addEventListener('pointerdown', e => { scrub = e.pointerId; try { c.setPointerCapture(e.pointerId); } catch (err) {} at(e); });
   c.addEventListener('pointermove', e => { if (scrub === e.pointerId || e.pointerType === 'mouse') at(e); });
   const end = e => { if (scrub === e.pointerId) scrub = null; };     // values stay shown after lifting the finger
@@ -831,7 +882,7 @@ const curEnd = () => logEnd == null ? cLast() : logEnd;
 $('panL').onclick = () => panTo(Math.max(cFirst() + logWin, curEnd() - logWin / 2));
 $('panR').onclick = () => panTo(curEnd() + logWin / 2);
 $('panLive').onclick = () => panTo(Infinity);
-for (const id of ['cTemp', 'cLoad']) $(id).addEventListener('wheel', e => {
+for (const id of ['cTemp', 'cLoad', 'cTyre', 'cG']) $(id).addEventListener('wheel', e => {
   const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? e.deltaY : 0);
   if (!d || !logWin || !log.length) return;
   e.preventDefault();
@@ -840,9 +891,11 @@ for (const id of ['cTemp', 'cLoad']) $(id).addEventListener('wheel', e => {
 $('csv').onclick = () => {
   // wheel columns: raw 0x1F0 hex + each wheel's u16 (little-endian, bytes 0-1 FL?, 2-3 FR?, 4-5 RL?, 6-7 RR?) - decode not verified yet
   const w16 = (h, i) => h ? parseInt(h.slice(i * 4 + 2, i * 4 + 4) + h.slice(i * 4, i * 4 + 2), 16) : '';
-  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh,brake,whl_raw,w0,w1,w2,w3',
+  const acc = accelOf(log), ty = (r, k, i) => r[k] && r[k][i] != null ? r[k][i] : '';
+  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh,brake,accel_g,psi_FL,psi_FR,psi_RL,psi_RR,tyreC_FL,tyreC_FR,tyreC_RL,tyreC_RR,whl_raw,w0,w1,w2,w3',
     ...log.map(r => [new Date(r[0] * 1000).toISOString(), r[1] ?? '', r[2] ?? '', r[3], r[4], loadOf(r[3], r[4]).toFixed(1),
-                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? '',
+                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? '', acc.get(r) ?? '',
+                     ty(r, 10, 0), ty(r, 10, 1), ty(r, 10, 2), ty(r, 10, 3), ty(r, 11, 0), ty(r, 11, 1), ty(r, 11, 2), ty(r, 11, 3),
                      r[9] ?? '', w16(r[9], 0), w16(r[9], 1), w16(r[9], 2), w16(r[9], 3)].join(','))];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
