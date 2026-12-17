@@ -78,6 +78,7 @@
   .tyre .row { display: flex; justify-content: space-between; color: var(--dim); font-size: 14px; }
   .tyre.alarm { border-color: var(--hot); } .tyre.alarm .psi { color: var(--hot); }
   .tyre.stale .psi { color: var(--dim); }
+  .tyre .row .cold { color: var(--cold); } .tyre .row .okc { color: var(--ok); } .tyre .row .warnc { color: var(--warn); } .tyre .row .hotc { color: var(--hot); font-weight: 700; }
   .peaks { background: var(--panel); border-radius: 14px; padding: 8px 12px; }
   .peaks table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .peaks th { color: var(--dim); font-weight: 500; font-size: 13px; text-align: right; padding: 4px 0; }
@@ -103,6 +104,8 @@
   .legend.stat { margin: 10px 0 0; color: var(--text); font-variant-numeric: tabular-nums; }
   .legend.stat + .legend { margin-top: 2px; }
   .legend .brk { color: #e5484d; font-weight: 700; }
+  .legend .slide { color: #111; background: var(--warn); font-weight: 700; font-size: 10px; letter-spacing: .02em; padding: 1px 3px; border-radius: 3px; margin-left: 4px; vertical-align: 1px; }   /* SLIDE / SPIN / LOCK */
+  .legend .slide.lock { background: #e5484d; color: #fff; }
   .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
   .ctitle { font-size: 13px; color: var(--dim); margin-top: 8px; }
   canvas { width: 100%; display: block; touch-action: pan-y; }
@@ -163,7 +166,7 @@
 </section>
 
 <section class="grid">
-  <div class="tile"><div class="label">Oil</div><div class="val" id="oil">--<small>°C</small></div><div class="sub" id="oilSub">&nbsp;</div></div>
+  <div class="tile" id="oilTile"><div class="label">Oil</div><div class="val" id="oil">--<small>°C</small></div><div class="sub" id="oilSub">&nbsp;</div></div>
   <div class="tile" id="coolTile"><div class="label">Coolant</div><div class="val" id="cool">--<small>°C</small></div><div class="sub" id="coolSub">&nbsp;</div></div>
   <div class="tile"><div class="label">Speed</div><div class="val" id="spd">--<small>km/h</small></div><div class="sub">&nbsp;</div></div>
   <div class="tile"><div class="label">Throttle</div><div class="val" id="thr">--<small>%</small></div><div class="thrbar"><div id="thrFill"></div></div></div>
@@ -221,8 +224,17 @@ const CHR = 'e46e0002-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const TPMS = 'e46e0003-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const PEAK = 'e46e0004-7c1a-4b8e-9f3a-5d2c8b1a0e46';
 const CMD  = 'e46e0005-7c1a-4b8e-9f3a-5d2c8b1a0e46';
-const MAX_RPM = 7000, OIL_WARM = 95, COOL_WARN = 105, COOL_CRIT = 110;   // must match OIL_WARM_C / COOL_WARN_C / COOL_CRIT_C in bridge_standalone
-const LOW_PSI = 28;              // red below this (set to your placard pressure minus a few psi)
+const MAX_RPM = 7000, OIL_WARM = 95, COOL_WARN = 105, COOL_CRIT = 110;   // COOL_* = COOL_BAND[1..2]   // must match OIL_WARM_C / COOL_WARN_C / COOL_CRIT_C in bridge_standalone
+// COLOUR BANDS (owner 17 Dec): blue = cold, green = optimal, yellow = warning, red = critical.
+// Oil / coolant match the firmware alerts (oil 115 ding-dong / 125 scream, coolant 105 / 110; full redline at oil 95).
+const OIL_BAND  = [95, 115, 125];   // < 95 blue (cold redline), 95-114 green, 115-124 yellow, >= 125 red
+const COOL_BAND = [80, 105, 110];   // < 80 blue, 80-104 green, 105-109 yellow, >= 110 red
+// Tyres 225/45 R17 on 7.5J, square: placard ~32 psi cold (front), readings rise 2-4 psi warm.
+const PSI_RED_LO = 26, PSI_YEL_LO = 30, PSI_YEL_HI = 40, PSI_RED_HI = 44;   // green 30-39.9 hot; red < 26 (~20 % low) or > 44
+const TYC_BAND  = [35, 65, 80];    // tyre AIR temp: < 35 blue (cold, ~ambient here), 35-64 green, 65-79 yellow, >= 80 red
+const bandCls = (v, b) => v < b[0] ? 'cold' : v < b[1] ? 'okc' : v < b[2] ? 'warnc' : 'hotc';
+const psiCls = p => p < PSI_RED_LO || p >= PSI_RED_HI ? 'hotc' : p < PSI_YEL_LO || p >= PSI_YEL_HI ? 'warnc' : 'okc';
+const LOW_PSI = PSI_RED_LO;      // sensor alarm / critical low = red outline
 const STALE_S = 600;             // grey when a sensor hasn't been heard for 10 min
 const TYRES = ['FL', 'FR', 'RL', 'RR'];   // shown labels; internally PF DF PR DR (same order)
 const $ = id => document.getElementById(id);
@@ -241,7 +253,9 @@ function renderTyres(dv) {
     const stale = never || age === 254 || age > STALE_S;
     tyreNow[i] = stale ? null : [Math.round(psi * 10) / 10, temp];
     $('tyP' + i).innerHTML = (never ? '--' : psi.toFixed(1)) + '<small>psi</small>';
+    $('tyP' + i).className = 'psi ' + (never || stale ? '' : psiCls(psi));
     $('tyT' + i).textContent = never ? 'not heard yet' : temp + ' °C';
+    $('tyT' + i).className = never || stale ? '' : bandCls(temp, TYC_BAND);
     $('tyB' + i).textContent = never ? '' : (age === 254 ? '> 4 min ago' : age > 30 ? age + ' s ago' : batt <= 100 ? 'batt ' + batt + '%' : 'now');
     $('ty' + i).className = 'tyre' + (stale ? ' stale' : '') + (!never && (alarm || psi < LOW_PSI) ? ' alarm' : '');
   }
@@ -293,16 +307,18 @@ function render(d) {
   const oilEl = $('oil');
   if (d.oilOk) {
     oilEl.innerHTML = Math.round(d.oil) + '<small>°C</small>';
-    oilEl.className = 'val ' + (d.oil < OIL_WARM ? 'cold' : d.oil > 130 ? 'hotc' : 'okc');
-    $('oilSub').textContent = d.oil < OIL_WARM ? 'warming up' : 'warm';
-  } else { oilEl.innerHTML = '--<small>°C</small>'; oilEl.className = 'val'; $('oilSub').innerHTML = '&nbsp;'; }
+    const ob = bandCls(d.oil, OIL_BAND);
+    oilEl.className = 'val ' + ob;
+    $('oilSub').innerHTML = ob === 'cold' ? 'warming up' : ob === 'okc' ? 'warm' : ob === 'warnc' ? 'HOT &ndash; EASE OFF' : 'CRITICAL &ndash; STOP';
+    $('oilTile').classList.toggle('warnt', ob === 'warnc'); $('oilTile').classList.toggle('crit', ob === 'hotc');
+  } else { oilEl.innerHTML = '--<small>°C</small>'; oilEl.className = 'val'; $('oilSub').innerHTML = '&nbsp;'; $('oilTile').classList.remove('warnt', 'crit'); }
   const c = $('cool');
   const crit = d.dme2Ok && d.coolant >= COOL_CRIT;
   $('coolTile').classList.toggle('crit', crit);
   const warn = d.dme2Ok && !crit && d.coolant >= COOL_WARN;
   $('coolTile').classList.toggle('warnt', warn);
   $('coolSub').innerHTML = crit ? 'CRITICAL &ndash; STOP' : warn ? 'HOT &ndash; EASE OFF' : '&nbsp;';
-  if (d.dme2Ok) { c.innerHTML = Math.round(d.coolant) + '<small>°C</small>'; c.className = 'val ' + (crit ? 'hotc' : warn ? 'warnc' : d.coolant < 70 ? 'cold' : ''); }
+  if (d.dme2Ok) { c.innerHTML = Math.round(d.coolant) + '<small>°C</small>'; c.className = 'val ' + bandCls(d.coolant, COOL_BAND); }
   else { c.innerHTML = '--<small>°C</small>'; c.className = 'val'; }
   $('spd').innerHTML = (d.spdOk ? Math.round(d.speed) : '--') + '<small>km/h</small>';
   $('thr').innerHTML = (d.dme2Ok ? d.thr : '--') + '<small>%</small>';
@@ -741,7 +757,14 @@ function latCalib() {
   }
   latCalT = Date.now(); latCalKey = key; return latCal;
 }
-// Per row: { g (+ = left turn), R (turn radius m), spin (rears > fronts by 3 %) }
+// Per row: { g (+ = left turn), R (turn radius m), spin, slide }
+// slide (wheel speeds only; no steering angle / gyro on this car, so no true understeer or lift-off oversteer):
+//   'SLIDE' = rears > fronts by SLIP_PWR while turning (|g| > 0.15) off the brake = power oversteer
+//   'SPIN'      = the same, going straight = wheelspin
+//   'LOCK'      = braking and one wheel SLIP_LOCK slower than the fastest = lock-up
+// Needs 2 rows in a row (~0.7 s) so a single bad frame never flags.
+const SLIP_PWR = 0.03, SLIP_LOCK = 0.12;
+const SLIDE_C = { 'SLIDE': '#ffb020', 'SPIN': '#ffb020', 'LOCK': '#e5484d' };   // band colour on the g graph (+ name, not colour alone)
 function lateralOf(rows) {
   const out = new Map(), cal = latCalib(); if (!cal.k || !cal.ok) return out;
   const raw = new Map(), lastP = [32, 32, 32, 32];
@@ -750,20 +773,23 @@ function lateralOf(rows) {
     if (!r[9]) continue;
     const v = [0, 1, 2, 3].map(i => whlKmh(r[9], i) * cal.k[i] * (1 + K_PSI * (lastP[i] - 32)));   // km/h
     const vm = (v[0] + v[1] + v[2] + v[3]) / 4, ms = vm / 3.6;
-    if (vm < 5) { raw.set(r, { g: 0, R: null, spin: false }); continue; }
+    if (vm < 5) { raw.set(r, { g: 0, R: null, spin: false, s: null }); continue; }
     const yf = (v[1] - v[0]) / 3.6 / TRACK_F, yr = (v[3] - v[2]) / 3.6 / TRACK_R;
     // fronts are free-rolling on this RWD car: use them; braking slips all four, so average both axles then
     const pAvg = (lastP[0] + lastP[1] + lastP[2] + lastP[3]) / 4;
     const corr = 1 + C_LOAD * (32 / pAvg) * ms * ms / (9.81 * TRACK_F);
     const yaw = (r[7] === 1 ? (yf + yr) / 2 : yf) * LAT_SIGN / corr;
-    raw.set(r, { g: ms * yaw / 9.81, R: Math.abs(yaw) > 0.002 ? ms / Math.abs(yaw) : null,
-                 spin: r[7] !== 1 && (v[2] + v[3]) > (v[0] + v[1]) * 1.03 });
+    const g0 = ms * yaw / 9.81, spin = r[7] !== 1 && (v[2] + v[3]) > (v[0] + v[1]) * (1 + SLIP_PWR);
+    const vmax = Math.max(...v), lock = r[7] === 1 && vm > 10 && Math.min(...v) < vmax * (1 - SLIP_LOCK);
+    raw.set(r, { g: g0, R: Math.abs(yaw) > 0.002 ? ms / Math.abs(yaw) : null, spin,
+                 s: lock ? 'LOCK' : spin ? (Math.abs(g0) > 0.15 ? 'SLIDE' : 'SPIN') : null });
   }
   for (let i = 0; i < rows.length; i++) {               // median of 3 kills single bad frames; cap at road-car grip
     const a = raw.get(rows[i]); if (!a) continue;
     const nb = [rows[i - 1], rows[i], rows[i + 1]].map(r => r && raw.get(r)).filter(x => x).map(x => x.g).sort((p, q) => p - q);
     const g = Math.max(-1.5, Math.min(1.5, nb.length === 3 ? nb[1] : a.g));
-    out.set(rows[i], { g: Math.round(g * 100) / 100, R: a.R, spin: a.spin });
+    const nbS = [rows[i - 1], rows[i + 1]].some(r => r && raw.get(r) && raw.get(r).s);
+    out.set(rows[i], { g: Math.round(g * 100) / 100, R: a.R, spin: a.spin, slide: a.s && nbS ? a.s : null });
   }
   return out;
 }
@@ -793,7 +819,7 @@ function accelOf(rows) {
   }
   return out;
 }
-function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, emptyMsg) {
+function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, emptyMsg, zones) {
   const rows = v.rows;
   const { g, w, h } = setupCanvas(c);
   const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
@@ -811,6 +837,21 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
   if (!hasData) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText(emptyMsg || 'Recording starts when connected (3 samples/s)', w / 2, h / 2); return null; }
   const rc = v.rc, t0 = v.t0, t1 = v.t1, span = Math.max(1, t1 - t0);   // rc = drive time of each row
   const X = t => PAD.l + (t - t0) / span * pw, Y = v => PAD.t + ph - (Math.min(yMax, Math.max(yMin, v)) - yMin) / (yMax - yMin) * ph;
+  if (zones) {                                                       // slide moments: translucent band (behind the lines) + name on top
+    g.save(); g.font = 'bold 10px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
+    let i = 0, lastLx = -1e9;
+    while (i < rows.length) {
+      const z = zones(rows[i]); if (!z) { i++; continue; }
+      let j = i;
+      while (j + 1 < rows.length && zones(rows[j + 1]) === z && rows[j + 1][0] - rows[j][0] <= GAP_MAX) j++;
+      const zc = SLIDE_C[z] || SLIDE_C['SLIDE'], xa = X(rc[i]), xb = Math.max(xa + 3, X(rc[j]) + 3);
+      g.fillStyle = zc + '40'; g.fillRect(xa, PAD.t, xb - xa, ph);
+      g.fillStyle = zc; g.fillRect(xa, PAD.t, xb - xa, 3);
+      if (xa - lastLx >= 40) { g.fillText(z, xa, PAD.t + 5); lastLx = xa; }
+      i = j + 1;
+    }
+    g.restore();
+  }
   // drive segments in view (split where the real gap was squeezed)
   const segs = []; let s0 = 0;
   for (let i = 1; i <= rows.length; i++)
@@ -955,8 +996,9 @@ function drawLog() {
   gLat = lateralOf(rows);
   drawChart($('cG'), v, [{ color: G_C, label: true, fmt: a => (a >= 0 ? '+' : '') + a.toFixed(2) + 'g', get: r => gAcc.get(r) },
                          { color: LAT_C, label: true, fmt: a => (a >= 0 ? 'L ' : 'R ') + Math.abs(a).toFixed(2) + 'g',
-                           get: r => { const x = gLat.get(r); return x ? x.g : null; } }],
-            -1, 1, 0.5, 'g', false, null, false, 'Acceleration shows once speed is recorded');
+                           get: r => { const x = gLat.get(r); return x && x.slide !== 'LOCK' ? x.g : null; } }],   // a locked wheel fakes lateral g
+            -1, 1, 0.5, 'g', false, null, false, 'Acceleration shows once speed is recorded',
+            r => { const x = gLat.get(r); return x && x.slide; });
   // Values go in the legend line above each graph (no floating box over the charts).
   // Crosshair = that moment; otherwise the newest row in view.
   const rd = (id, s) => { const e = $(id); if (e.innerHTML !== s) e.innerHTML = s; };
@@ -983,9 +1025,9 @@ function drawLog() {
   rd('rdG', g == null ? '--' : (g >= 0 ? '+' : '') + g.toFixed(2) + ' g');
   const cal = latCal || { n: 0 }, la = gLat.get(best);
   rd('rdLat', !cal.k ? `calibrating ${Math.min(99, Math.round(cal.n / 3))}%` : !cal.ok ? 'wheel decode?' :
-              !la ? '--' : Math.abs(la.g).toFixed(2) + ' g' + (la.g > 0.03 ? ' L' : la.g < -0.03 ? ' R' : '') +
-              (Math.abs(la.g) > 0.05 && la.R && la.R < 2000 ? ` · ${Math.round(la.R)} m` : '') +
-              (la.spin ? ' · <span class="brk">SPIN</span>' : ''));
+              !la ? '--' : la.slide === 'LOCK' ? '-- <span class="slide lock">LOCK</span>' : Math.abs(la.g).toFixed(2) + ' g' + (la.g > 0.03 ? ' L' : la.g < -0.03 ? ' R' : '') +
+              (Math.abs(la.g) > 0.05 && la.R && la.R < 2000 ? ` · ${Math.round(la.R)} m` : '') +   // radius stays with the badge (owner)
+              (la.slide ? `<span class="slide${la.slide === 'LOCK' ? ' lock' : ''}">${la.slide}</span>` : ''));
 }
 
 // Temp chart: drag sideways = scroll the timeline (finger follows the graph, so 1 min across the
@@ -1050,9 +1092,9 @@ $('csv').onclick = () => {
   // wheel columns: raw 0x1F0 hex + each wheel's u16 (little-endian, bytes 0-1 FL?, 2-3 FR?, 4-5 RL?, 6-7 RR?) - decode not verified yet
   const w16 = (h, i) => h ? parseInt(h.slice(i * 4 + 2, i * 4 + 4) + h.slice(i * 4, i * 4 + 2), 16) : '';
   const acc = accelOf(log), lat = lateralOf(log), ty = (r, k, i) => r[k] && r[k][i] != null ? r[k][i] : '';
-  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh,brake,accel_g,lat_g,turn_radius_m,psi_FL,psi_FR,psi_RL,psi_RR,tyreC_FL,tyreC_FR,tyreC_RL,tyreC_RR,whl_raw,w0,w1,w2,w3',
+  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh,brake,accel_g,lat_g,turn_radius_m,slide,psi_FL,psi_FR,psi_RL,psi_RR,tyreC_FL,tyreC_FR,tyreC_RL,tyreC_RR,whl_raw,w0,w1,w2,w3',
     ...log.map(r => [new Date(r[0] * 1000).toISOString(), r[1] ?? '', r[2] ?? '', r[3], r[4], loadOf(r[3], r[4]).toFixed(1),
-                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? '', acc.get(r) ?? '', lat.get(r) ? lat.get(r).g : '', lat.get(r) && lat.get(r).R ? Math.round(lat.get(r).R) : '',
+                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? '', acc.get(r) ?? '', lat.get(r) ? lat.get(r).g : '', lat.get(r) && lat.get(r).R ? Math.round(lat.get(r).R) : '', lat.get(r) && lat.get(r).slide ? lat.get(r).slide : '',
                      ty(r, 10, 0), ty(r, 10, 1), ty(r, 10, 2), ty(r, 10, 3), ty(r, 11, 0), ty(r, 11, 1), ty(r, 11, 2), ty(r, 11, 3),
                      r[9] ?? '', w16(r[9], 0), w16(r[9], 1), w16(r[9], 2), w16(r[9], 3)].join(','))];
   const a = document.createElement('a');
