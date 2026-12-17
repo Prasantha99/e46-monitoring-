@@ -195,7 +195,7 @@
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#e8742a"></i>Oil<b id="rdOil"></b></span><span><i style="background:#3b8fe0"></i>Coolant<b id="rdCool"></b></span></div>
   <canvas id="cTemp" data-h="170"></canvas>
-  <div class="ctitle">Load = throttle × rpm. Dashed = gear change, red = brake. Drag temps to scroll, touch load to read values.</div>
+  <div class="ctitle">Load = throttle × rpm. Dashed = gear change, red = brake. Drag temps or tyres to scroll; touch load or g to read values.</div>
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Load<b id="rdLoad"></b></span><span class="rdr" id="rdRpm"></span></div>
   <canvas id="cLoad" data-h="120"></canvas>
@@ -205,13 +205,13 @@
     <button id="panR" aria-label="Forward in time">▶</button>
     <button id="panLive" class="sel">Live</button>
   </div>
-  <div class="ctitle" style="margin-top:12px">Tyres (psi): blue left, orange right; solid front, dashed rear. Below: accel (+) / braking (−) g.</div>
+  <div class="ctitle" style="margin-top:12px">Tyres (psi): blue left, orange right; solid front, dashed rear. Below: accel (+) / braking (−) g, and lateral g (L / R turn) from the wheel speeds.</div>
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#338ced"></i><span id="rdL">Left</span></span><span><i style="background:#e76624"></i><span id="rdR">Right</span></span></div>
   <canvas id="cTyre" data-h="140"></canvas>
   <div class="legend stat"><span class="rdS"></span></div>
-  <div class="legend"><span><i style="background:#9aa3ad"></i>Accel / braking<b id="rdG"></b></span></div>
-  <canvas id="cG" data-h="100"></canvas>
+  <div class="legend"><span><i style="background:#9aa3ad"></i>Accel<b id="rdG"></b></span><span><i style="background:#c58af9"></i>Lateral<b id="rdLat"></b></span></div>
+  <canvas id="cG" data-h="130"></canvas>
   <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="clearLog">Clear log</button></div></section>
 
 <script>
@@ -483,7 +483,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // Demo: a fake cold-start pull so the layout can be checked without the car.
 function stopDemo() {
   if (!demoTimer) return;
-  clearInterval(demoTimer); demoTimer = null; $('demo').textContent = 'Demo';
+  clearInterval(demoTimer); demoTimer = null; whlHex = null; $('demo').textContent = 'Demo';
   try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { log = []; }   // back to the real log
   drawLog();
 }
@@ -523,6 +523,14 @@ $('demo').onclick = () => {
     const vTarget = gear ? rpm / 1000 * KMH_PER_1000[gear] : 0;
     spd += Math.max(-12 * dt, Math.min(30 * dt, vTarget - spd));      // braking to a stop is gradual
     const speed = spd;
+    {                                                                   // fake 0x1F0: weaving turns while moving
+      const ay = spd > 5 ? 0.35 * Math.sin(t / 4) : 0, ms = spd / 3.6;   // true lateral g, + = left
+      const dv = ms > 1 ? ay * 9.81 * TRACK_F / ms * 3.6 : 0;           // km/h right minus left
+      const lt = 0.010 * ay * spd;                                      // load transfer: outer tyre spins faster
+      const w = [spd - dv / 2 - lt / 2, (spd + dv / 2 + lt / 2) * 1.004, spd - dv / 2 - lt / 2, spd + dv / 2 + lt / 2];
+      whlHex = w.map((x, i) => { const n = Math.max(0, Math.round(x * 16)) & 0x0FFF;
+        return (n & 0xFF).toString(16).padStart(2, '0') + ((n >> 8) | (i === 0 ? (Math.round(t * 10) % 4) << 5 : 0)).toString(16).padStart(2, '0'); }).join('');
+    }
     if (!ex && rpm > 4000) { hiT += dt; if (hiT >= 3) ex = true; } else hiT = 0;     // firmware: OPEN after 3 s > 4000
     if (ex && rpm < 2500) { lowT += dt; if (lowT >= 3) ex = false; } else lowT = 0;   // CLOSE after 3 s < 2500
     render({ rpm: Math.round(rpm), coolant: cool, oil, thr: Math.round(thr), speed, redline, tone: redline - 150,
@@ -657,6 +665,68 @@ function gearMarks(rows, rc) {
   });
   return out;
 }
+
+// ---- Lateral g + turn direction from the ASC wheel speeds (0x1F0), owner 17 Dec ----
+// Decode (forum, NOT yet verified in this car): 4 x 12-bit little-endian, 1/16 km/h, slots assumed FL FR RL RR.
+// Each wheel is calibrated against the 0x153 road speed (median over the log at > 25 km/h, no brake), which also
+// cancels tyre wear / size differences. Pressure: higher psi = bigger rolling radius (K_PSI), and softer tyres
+// grow the load-transfer error (C_LOAD x 32/psi). Load transfer makes the outer tyres squash and spin faster, so
+// the raw reading over-reads by (1 + c v^2 / (g track)): divided out here. C_LOAD to be tuned vs the Sorek pod accelerometer.
+const LAT_C = '#c58af9', TRACK_F = 1.471, TRACK_R = 1.478;
+const WHL_ORDER = [0, 1, 2, 3];        // 0x1F0 slot of FL, FR, RL, RR (fix after the roundabout test if wrong)
+const LAT_SIGN = 1;                    // +1: right wheels faster = LEFT turn (+); flip if a roundabout reads backwards
+const K_PSI = 0.0004;                  // rolling radius +0.04 % per psi above 32 (estimate)
+const C_LOAD = 0.010;                  // L-R rolling-radius difference per g of cornering at 32 psi (estimate)
+const whlKmh = (h, i) => { const s = WHL_ORDER[i] * 4;
+  return ((parseInt(h.substr(s + 2, 2), 16) & 0x0F) << 8 | parseInt(h.substr(s, 2), 16)) / 16; };
+const medianOf = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+let latCal = null, latCalT = 0, latCalKey = null;
+function latCalib() {
+  const key = (log[0] && log[0][0]) + ':' + (demoTimer ? 'd' : 'r');
+  if (latCal && key === latCalKey && Date.now() - latCalT < 20000) return latCal;
+  const rat = [[], [], [], []], lastP = [32, 32, 32, 32];
+  for (const r of log) {
+    if (r[10]) r[10].forEach((p, i) => { if (p != null) lastP[i] = p; });
+    if (!r[9] || r[6] == null || r[6] < 25 || r[7] === 1) continue;
+    for (let i = 0; i < 4; i++) { const w = whlKmh(r[9], i) * (1 + K_PSI * (lastP[i] - 32)); if (w > 5) rat[i].push(r[6] / w); }
+  }
+  const n = Math.min(...rat.map(a => a.length));
+  latCal = { n, k: null, ok: null };
+  if (n >= 300) {
+    latCal.k = rat.map(medianOf);
+    // decode check: with the right decode, speed / wheel is nearly constant (only curves + slip move it)
+    latCal.dev = medianOf(rat[0].map(x => Math.abs(x / latCal.k[0] - 1)));
+    latCal.ok = latCal.dev < 0.03;
+  }
+  latCalT = Date.now(); latCalKey = key; return latCal;
+}
+// Per row: { g (+ = left turn), R (turn radius m), spin (rears > fronts by 3 %) }
+function lateralOf(rows) {
+  const out = new Map(), cal = latCalib(); if (!cal.k || !cal.ok) return out;
+  const raw = new Map(), lastP = [32, 32, 32, 32];
+  for (const r of rows) {
+    if (r[10]) r[10].forEach((p, i) => { if (p != null) lastP[i] = p; });
+    if (!r[9]) continue;
+    const v = [0, 1, 2, 3].map(i => whlKmh(r[9], i) * cal.k[i] * (1 + K_PSI * (lastP[i] - 32)));   // km/h
+    const vm = (v[0] + v[1] + v[2] + v[3]) / 4, ms = vm / 3.6;
+    if (vm < 5) { raw.set(r, { g: 0, R: null, spin: false }); continue; }
+    const yf = (v[1] - v[0]) / 3.6 / TRACK_F, yr = (v[3] - v[2]) / 3.6 / TRACK_R;
+    // fronts are free-rolling on this RWD car: use them; braking slips all four, so average both axles then
+    const pAvg = (lastP[0] + lastP[1] + lastP[2] + lastP[3]) / 4;
+    const corr = 1 + C_LOAD * (32 / pAvg) * ms * ms / (9.81 * TRACK_F);
+    const yaw = (r[7] === 1 ? (yf + yr) / 2 : yf) * LAT_SIGN / corr;
+    raw.set(r, { g: ms * yaw / 9.81, R: Math.abs(yaw) > 0.002 ? ms / Math.abs(yaw) : null,
+                 spin: r[7] !== 1 && (v[2] + v[3]) > (v[0] + v[1]) * 1.03 });
+  }
+  for (let i = 0; i < rows.length; i++) {               // median of 3 kills single bad frames; cap at road-car grip
+    const a = raw.get(rows[i]); if (!a) continue;
+    const nb = [rows[i - 1], rows[i], rows[i + 1]].map(r => r && raw.get(r)).filter(x => x).map(x => x.g).sort((p, q) => p - q);
+    const g = Math.max(-1.5, Math.min(1.5, nb.length === 3 ? nb[1] : a.g));
+    out.set(rows[i], { g: Math.round(g * 100) / 100, R: a.R, spin: a.spin });
+  }
+  return out;
+}
+let gLat = new Map();
 const gapTxt = s => s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`
                   : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.round(s / 60)}m`;
 
@@ -821,8 +891,11 @@ function drawLog() {
     color: i % 2 ? TYRE_R : TYRE_L, dash: i < 2 ? null : [5, 4], label: true,
     fmt: p => t + ' ' + p.toFixed(1), get: r => r[10] ? r[10][i] : null })), pMin, pMax, pStep, '', false, null, false, 'Tyres show once the sensors are heard');
   gAcc = accelOf(rows);
-  drawChart($('cG'), v, [{ color: G_C, label: true, fmt: a => (a >= 0 ? '+' : '') + a.toFixed(2) + 'g', get: r => gAcc.get(r) }],
-            -1, 0.5, 0.5, 'g', false, null, false, 'Acceleration shows once speed is recorded');
+  gLat = lateralOf(rows);
+  drawChart($('cG'), v, [{ color: G_C, label: true, fmt: a => (a >= 0 ? '+' : '') + a.toFixed(2) + 'g', get: r => gAcc.get(r) },
+                         { color: LAT_C, label: true, fmt: a => (a >= 0 ? 'L ' : 'R ') + Math.abs(a).toFixed(2) + 'g',
+                           get: r => { const x = gLat.get(r); return x ? x.g : null; } }],
+            -1, 1, 0.5, 'g', false, null, false, 'Acceleration shows once speed is recorded');
   // Values go in the legend line above each graph (no floating box over the charts).
   // Crosshair = that moment; otherwise the newest row in view.
   const rd = (id, s) => { const e = $(id); if (e.innerHTML !== s) e.innerHTML = s; };
@@ -834,7 +907,7 @@ function drawLog() {
       best = rows[bi];
     } else best = rows[rows.length - 1];
   }
-  if (!best) { for (const id of ['rdOil', 'rdCool', 'rdLoad', 'rdRpm', 'rdG']) rd(id, ''); rdS(''); rd('rdL', 'Left'); rd('rdR', 'Right'); return; }
+  if (!best) { for (const id of ['rdOil', 'rdCool', 'rdLoad', 'rdRpm', 'rdG', 'rdLat']) rd(id, ''); rdS(''); rd('rdL', 'Left'); rd('rdR', 'Right'); return; }
   const f1 = x => x == null ? '--' : (+x).toFixed(1), ps = (i) => best[10] && best[10][i] != null ? best[10][i].toFixed(1) : '--';
   rd('rdOil', f1(best[1]) + '°');
   rd('rdCool', f1(best[2]) + '°');
@@ -847,6 +920,11 @@ function drawLog() {
   rd('rdR', `FR <b>${ps(1)}</b> &nbsp;RR <b>${ps(3)}</b>`);
   const g = gAcc.get(best);
   rd('rdG', g == null ? '--' : (g >= 0 ? '+' : '') + g.toFixed(2) + ' g');
+  const cal = latCal || { n: 0 }, la = gLat.get(best);
+  rd('rdLat', !cal.k ? `calibrating ${Math.min(99, Math.round(cal.n / 3))}%` : !cal.ok ? 'wheel decode?' :
+              !la ? '--' : Math.abs(la.g).toFixed(2) + ' g' + (la.g > 0.03 ? ' L' : la.g < -0.03 ? ' R' : '') +
+              (Math.abs(la.g) > 0.05 && la.R && la.R < 2000 ? ` · ${Math.round(la.R)} m` : '') +
+              (la.spin ? ' · <span class="brk">SPIN</span>' : ''));
 }
 
 // Temp chart: drag sideways = scroll the timeline (finger follows the graph, so 1 min across the
@@ -855,7 +933,7 @@ function drawLog() {
 // Up/down swipes still scroll the page on both.
 let drag = null;                       // { id, x0, end0, moved }
 let hoverSrc = 'cTemp';                // which chart the crosshair came from (tooltip placement)
-for (const id of ['cLoad', 'cTyre', 'cG']) {
+for (const id of ['cLoad', 'cG']) {
   const c = $(id);
   const xOf = e => e.clientX - c.getBoundingClientRect().left;
   let scrub = null;
@@ -866,11 +944,11 @@ for (const id of ['cLoad', 'cTyre', 'cG']) {
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
   c.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && scrub == null) { hoverX = null; drawLog(); } });
 }
-for (const id of ['cTemp']) {
+for (const id of ['cTemp', 'cTyre']) {
   const c = $(id);
   const xOf = e => e.clientX - c.getBoundingClientRect().left;
   c.addEventListener('pointerdown', e => {
-    hoverSrc = 'cTemp';
+    hoverSrc = id;
     drag = { id: e.pointerId, x0: e.clientX, end0: curEnd(), moved: false };
     try { c.setPointerCapture(e.pointerId); } catch (err) {}
     if (e.pointerType === 'mouse') { hoverX = xOf(e); drawLog(); }
@@ -883,7 +961,7 @@ for (const id of ['cTemp']) {
       drag.moved = true; hoverX = null;
       const secPerPx = logWin / Math.max(50, c.clientWidth - PAD.l - PAD.r);
       panTo(Math.max(cFirst() + logWin, drag.end0 - dx * secPerPx)); // drag right = back in time
-    } else if (e.pointerType === 'mouse') { hoverSrc = 'cTemp'; hoverX = xOf(e); drawLog(); }
+    } else if (e.pointerType === 'mouse') { hoverSrc = id; hoverX = xOf(e); drawLog(); }
   });
   const end = e => {
     if (drag && drag.id === e.pointerId && !drag.moved && e.type === 'pointerup') { hoverX = xOf(e); drawLog(); }
@@ -910,10 +988,10 @@ for (const id of ['cTemp', 'cLoad', 'cTyre', 'cG']) $(id).addEventListener('whee
 $('csv').onclick = () => {
   // wheel columns: raw 0x1F0 hex + each wheel's u16 (little-endian, bytes 0-1 FL?, 2-3 FR?, 4-5 RL?, 6-7 RR?) - decode not verified yet
   const w16 = (h, i) => h ? parseInt(h.slice(i * 4 + 2, i * 4 + 4) + h.slice(i * 4, i * 4 + 2), 16) : '';
-  const acc = accelOf(log), ty = (r, k, i) => r[k] && r[k][i] != null ? r[k][i] : '';
-  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh,brake,accel_g,psi_FL,psi_FR,psi_RL,psi_RR,tyreC_FL,tyreC_FR,tyreC_RL,tyreC_RR,whl_raw,w0,w1,w2,w3',
+  const acc = accelOf(log), lat = lateralOf(log), ty = (r, k, i) => r[k] && r[k][i] != null ? r[k][i] : '';
+  const lines = ['time,oil_C,coolant_C,rpm,throttle_pct,load_pct,gear,speed_kmh,brake,accel_g,lat_g,turn_radius_m,psi_FL,psi_FR,psi_RL,psi_RR,tyreC_FL,tyreC_FR,tyreC_RL,tyreC_RR,whl_raw,w0,w1,w2,w3',
     ...log.map(r => [new Date(r[0] * 1000).toISOString(), r[1] ?? '', r[2] ?? '', r[3], r[4], loadOf(r[3], r[4]).toFixed(1),
-                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? '', acc.get(r) ?? '',
+                     r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? '', acc.get(r) ?? '', lat.get(r) ? lat.get(r).g : '', lat.get(r) && lat.get(r).R ? Math.round(lat.get(r).R) : '',
                      ty(r, 10, 0), ty(r, 10, 1), ty(r, 10, 2), ty(r, 10, 3), ty(r, 11, 0), ty(r, 11, 1), ty(r, 11, 2), ty(r, 11, 3),
                      r[9] ?? '', w16(r[9], 0), w16(r[9], 1), w16(r[9], 2), w16(r[9], 3)].join(','))];
   const a = document.createElement('a');
