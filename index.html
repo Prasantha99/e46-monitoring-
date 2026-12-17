@@ -367,47 +367,66 @@ async function connectGatt() {
 const DLOG = 'e46e0006-7c1a-4b8e-9f3a-5d2c8b1a0e46', DL_CUR_KEY = 'e46dlogCur';
 const WHL = 'e46e0007-7c1a-4b8e-9f3a-5d2c8b1a0e46';   // raw 0x1F0 wheel speeds, being verified (owner 12 Dec)
 let whlHex = null;
-let dl = null, dlTries = 0, dlNote = '';
+let dl = null, dlNote = '', dlChr = null;
 const enc = s => new TextEncoder().encode(s);
 async function dlogStart(svc) {
   if (!cmdChr) return;
   let ch; try { ch = await svc.getCharacteristic(DLOG); } catch (e) { return; }   // older firmware: nothing to do
   ch.addEventListener('characteristicvaluechanged', e => dlogPacket(e.target.value));
-  await ch.startNotifications();
+  await ch.startNotifications(); dlChr = ch;
   await cmdChr.writeValue(enc('TIME ' + Math.floor(Date.now() / 1000)));
-  dlTries = 0; dlogRequest();
+  dlCatchMs = Date.now(); dlogNewSession(); dlogRequest();
 }
 // Bluefy keeps the BLE link while it is in the background but pauses the page, so there is no reconnect to trigger
-// the download: ask again whenever the page wakes up or live data resumes after a pause (17 Dec).
+// the download: ask again whenever the page wakes up, live data resumes after a pause, and every 2 min (17 Dec).
+// One download = a session that keeps every record by its board index across re-asks, so a dropped packet only
+// costs a re-ask from the first missing index (the old version gave up after 2 tries and skipped the hole).
 let lastLiveMs = 0, dlCatchMs = 0;
+function dlogNewSession() { dl = { recs: new Map(), boots: {}, start: null, end: null, reqFrom: 0, tries: 0, last: Date.now(), next: 0, seq: 0, oldBad: false }; }
 function dlogCatchUp() {
-  if (!cmdChr || Date.now() - dlCatchMs < 10000) return;          // no board log / just asked
-  if (dl && Date.now() - dl.t0 < 30000) return;                    // download still running (a lost 'E' doesn't block forever)
-  dlCatchMs = Date.now(); dlTries = 0; dlogRequest();
+  if (!cmdChr || !dlChr || Date.now() - dlCatchMs < 10000) return;  // no board log / just asked
+  if (dl && Date.now() - dl.last < 5000) return;                      // a download is still flowing
+  dlCatchMs = Date.now(); dlogNewSession(); dlogRequest();
 }
-function dlogRequest() {
-  const cur = +(localStorage.getItem(DL_CUR_KEY) || 0);
+function dlogRequest(from) {
+  if (from == null) from = +(localStorage.getItem(DL_CUR_KEY) || 0);
+  dl.reqFrom = from; dl.last = Date.now();
   dlNote = 'reading board log…'; drawLog();
-  cmdChr.writeValue(enc('LOG ' + cur)).catch(() => { dlNote = ''; });
+  cmdChr.writeValue(enc('LOG ' + from)).catch(() => { dlNote = ''; });
 }
 function dlogPacket(dv) {
-  const type = String.fromCharCode(dv.getUint8(0));
-  if (type === 'S') { dl = { end: dv.getUint32(5, true), boots: {}, recs: [], seq: 0, bad: false, t0: Date.now() }; return; }
   if (!dl) return;
-  if (type === 'B') dl.boots[dv.getUint16(1, true)] = dv.getUint32(3, true);
-  else if (type === 'D') {
-    const s = dv.getUint8(1); if (s !== dl.seq) dl.bad = true; dl.seq = (s + 1) & 255;
-    for (let o = 2; o + 8 <= dv.byteLength; o += 8) dl.recs.push(new Uint8Array(dv.buffer.slice(dv.byteOffset + o, dv.byteOffset + o + 8)));
-  } else if (type === 'E') {
-    const d = dl; dl = null;
-    if (d.bad && ++dlTries <= 2) { setTimeout(dlogRequest, 1500); return; }       // a packet went missing: ask again
-    const added = dlogMerge(d);
-    localStorage.setItem(DL_CUR_KEY, String(dv.getUint32(1, true)));
-    dlNote = added > 0.05 ? `+${added < 1 ? added.toFixed(1) : Math.round(added)} min from board` : ''; drawLog();
-    if (dlNote) setTimeout(() => { dlNote = ''; drawLog(); }, 8000);
-  }
+  dl.last = Date.now();
+  const type = String.fromCharCode(dv.getUint8(0)), rec = o => new Uint8Array(dv.buffer.slice(dv.byteOffset + o, dv.byteOffset + o + 8));
+  if (type === 'S') {
+    const first = dv.getUint32(1, true);
+    // board backs up to the sector header (first < asked) or jumps to its oldest record if ours were overwritten
+    dl.start = dl.start == null ? first : first > dl.reqFrom ? Math.max(dl.start, first) : Math.min(dl.start, first);
+    dl.end = dv.getUint32(5, true); dl.next = first; dl.seq = 0; dl.oldBad = false;
+  } else if (type === 'B') dl.boots[dv.getUint16(1, true)] = dv.getUint32(3, true);
+  else if (type === 'R') {                                              // firmware 17 Dec on: u32 index + records
+    let i = dv.getUint32(1, true);
+    for (let o = 5; o + 8 <= dv.byteLength; o += 8) dl.recs.set(i++, rec(o));
+  } else if (type === 'D') {                                            // older firmware: no index, count from 'S'
+    if (dv.getUint8(1) !== dl.seq) dl.oldBad = true;                    // a packet went missing: the rest of this pass is unplaceable
+    dl.seq = (dv.getUint8(1) + 1) & 255;
+    for (let o = 2; o + 8 <= dv.byteLength; o += 8) { if (!dl.oldBad) dl.recs.set(dl.next, rec(o)); dl.next++; }
+  } else if (type === 'E') { dl.end = dv.getUint32(1, true); dlogFinishPass(); }
 }
-function dlogMerge(d) {
+function dlogFinishPass() {
+  let miss = null;
+  for (let i = dl.start; i < dl.end; i++) if (!dl.recs.has(i)) { miss = i; break; }
+  if (miss != null && ++dl.tries <= 8) { dlogRequest(miss); return; }   // re-ask from the first hole only
+  const d = dl; dl = null;
+  const keys = [...d.recs.keys()].sort((p, q) => p - q);
+  const added = dlogMerge({ recs: keys.map(k => d.recs.get(k)), boots: d.boots });
+  localStorage.setItem(DL_CUR_KEY, String(miss != null ? miss : d.end));  // still a hole after 8 tries: start there next time
+  dlNote = added > 0.05 ? `+${added < 1 ? added.toFixed(1) : Math.round(added)} min from board` : ''; drawLog();
+  if (dlNote) setTimeout(() => { dlNote = ''; drawLog(); }, 8000);
+}
+// a lost 'E' (or lost packets at the end) must not stall: finish the pass after 4 s of silence
+setInterval(() => { if (dl && dl.end != null && Date.now() - dl.last > 4000) dlogFinishPass(); }, 1000);
+setInterval(() => { if (device && device.gatt.connected && document.visibilityState === 'visible') dlogCatchUp(); }, 120000);function dlogMerge(d) {
   const known = [], groups = []; let boot = null, grp = null;
   for (const r of d.recs) {
     const dv = new DataView(r.buffer), t = dv.getUint16(0, true);
