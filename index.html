@@ -100,6 +100,8 @@
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin: 8px 0 2px; white-space: nowrap; overflow: hidden; min-height: 18px; align-items: center; }
   .legend b { color: var(--text); font-weight: 600; margin-left: 5px; font-variant-numeric: tabular-nums; }
   .legend .rdr { margin-left: auto; color: var(--text); font-variant-numeric: tabular-nums; }
+  .legend.stat { margin: 10px 0 0; color: var(--text); font-variant-numeric: tabular-nums; }
+  .legend.stat + .legend { margin-top: 2px; }
   .legend .brk { color: #e5484d; font-weight: 700; }
   .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
   .ctitle { font-size: 13px; color: var(--dim); margin-top: 8px; }
@@ -190,9 +192,11 @@
     <button data-win="3600">1 h</button><button data-win="0">All</button>
     <span id="logInfo"></span>
   </div>
-  <div class="legend"><span><i style="background:#e8742a"></i>Oil<b id="rdOil"></b></span><span><i style="background:#3b8fe0"></i>Coolant<b id="rdCool"></b></span><span class="rdr" id="rdTime"></span></div>
+  <div class="legend stat"><span class="rdS"></span></div>
+  <div class="legend"><span><i style="background:#e8742a"></i>Oil<b id="rdOil"></b></span><span><i style="background:#3b8fe0"></i>Coolant<b id="rdCool"></b></span></div>
   <canvas id="cTemp" data-h="170"></canvas>
-  <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline). Dashed lines = gear changes (number = new gear). Red below 0 = brake pedal pressed. Drag the temperature graph sideways to scroll; touch and drag on the load graph to read the values.</div>
+  <div class="ctitle">Load = throttle × rpm. Dashed = gear change, red = brake. Drag temps to scroll, touch load to read values.</div>
+  <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Load<b id="rdLoad"></b></span><span class="rdr" id="rdRpm"></span></div>
   <canvas id="cLoad" data-h="120"></canvas>
   <div class="scrollrow" id="scrollRow">
@@ -201,9 +205,11 @@
     <button id="panR" aria-label="Forward in time">▶</button>
     <button id="panLive" class="sel">Live</button>
   </div>
-  <div class="ctitle" style="margin-top:12px">Tyre pressures (psi): left side blue, right side orange; solid = front, dashed = rear. Below: acceleration (+) and braking (−) in g, from road speed. Cornering g comes once the wheel-speed decode is verified. Touch any graph to read the values in the lines above each graph.</div>
+  <div class="ctitle" style="margin-top:12px">Tyres (psi): blue left, orange right; solid front, dashed rear. Below: accel (+) / braking (−) g.</div>
+  <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#338ced"></i><span id="rdL">Left</span></span><span><i style="background:#e76624"></i><span id="rdR">Right</span></span></div>
   <canvas id="cTyre" data-h="140"></canvas>
+  <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Accel / braking<b id="rdG"></b></span></div>
   <canvas id="cG" data-h="100"></canvas>
   <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="clearLog">Clear log</button></div></section>
@@ -790,6 +796,7 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
   return { X, t0, span, pw };
 }
 
+function rdS(h) { document.querySelectorAll('.rdS').forEach(e => { if (e.innerHTML !== h) e.innerHTML = h; }); }
 function drawLog() {
   const v = view(), rows = v.rows;
   syncPan(v);
@@ -827,14 +834,15 @@ function drawLog() {
       best = rows[bi];
     } else best = rows[rows.length - 1];
   }
-  if (!best) { for (const id of ['rdOil', 'rdCool', 'rdTime', 'rdLoad', 'rdRpm', 'rdG']) rd(id, ''); rd('rdL', 'Left'); rd('rdR', 'Right'); return; }
+  if (!best) { for (const id of ['rdOil', 'rdCool', 'rdLoad', 'rdRpm', 'rdG']) rd(id, ''); rdS(''); rd('rdL', 'Left'); rd('rdR', 'Right'); return; }
   const f1 = x => x == null ? '--' : (+x).toFixed(1), ps = (i) => best[10] && best[10][i] != null ? best[10][i].toFixed(1) : '--';
   rd('rdOil', f1(best[1]) + '°');
   rd('rdCool', f1(best[2]) + '°');
-  rd('rdTime', `${best[8] ? '≈' : ''}${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)}`);
+  rdS(`${best[8] ? '≈' : ''}${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)} · ${best[3]} rpm` +
+      (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
+      (best[7] === 1 ? ' · <span class="brk">BRAKE</span>' : ''));
   rd('rdLoad', Math.round(loadOf(best[3], best[4])) + ' %');
-  rd('rdRpm', `${best[3]} rpm · thr ${best[4]}%` + (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
-              (best[7] === 1 ? ' · <span class="brk">BRAKE</span>' : ''));
+  rd('rdRpm', `thr ${best[4]}%`);
   rd('rdL', `FL <b>${ps(0)}</b> &nbsp;RL <b>${ps(2)}</b>`);
   rd('rdR', `FR <b>${ps(1)}</b> &nbsp;RR <b>${ps(3)}</b>`);
   const g = gAcc.get(best);
