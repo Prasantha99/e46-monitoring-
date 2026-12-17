@@ -404,7 +404,10 @@ function dlogPacket(dv) {
     dl.start = dl.start == null ? first : first > dl.reqFrom ? Math.max(dl.start, first) : Math.min(dl.start, first);
     dl.end = dv.getUint32(5, true); dl.next = first; dl.seq = 0; dl.oldBad = false;
   } else if (type === 'B') dl.boots[dv.getUint16(1, true)] = dv.getUint32(3, true);
-  else if (type === 'R') {                                              // firmware 17 Dec on: u32 index + records
+  else if (type === 'Q') {                                              // firmware 17 Dec v2: u32 index + 12-byte records
+    let i = dv.getUint32(1, true);
+    for (let o = 5; o + 12 <= dv.byteLength; o += 12) dl.recs.set(i++, new Uint8Array(dv.buffer.slice(dv.byteOffset + o, dv.byteOffset + o + 12)));
+  } else if (type === 'R') {                                              // firmware 17 Dec on: u32 index + records
     let i = dv.getUint32(1, true);
     for (let o = 5; o + 8 <= dv.byteLength; o += 8) dl.recs.set(i++, rec(o));
   } else if (type === 'D') {                                            // older firmware: no index, count from 'S'
@@ -426,15 +429,34 @@ function dlogFinishPass() {
 }
 // a lost 'E' (or lost packets at the end) must not stall: finish the pass after 4 s of silence
 setInterval(() => { if (dl && dl.end != null && Date.now() - dl.last > 4000) dlogFinishPass(); }, 1000);
-setInterval(() => { if (device && device.gatt.connected && document.visibilityState === 'visible') dlogCatchUp(); }, 120000);function dlogMerge(d) {
-  const known = [], groups = []; let boot = null, grp = null;
+setInterval(() => { if (device && device.gatt.connected && document.visibilityState === 'visible') dlogCatchUp(); }, 120000);
+// 12-byte records carry FR-FL, RR-RL and FL+FR (1/16 km/h): rebuild a 0x1F0-style hex for the lateral-g code.
+// The rear average isn't stored, so it is set equal to the front average (no SPIN flag on board rows).
+function dlWhlHex(dv) {
+  const dF = dv.getInt8(8), dR = dv.getInt8(9), sum = dv.getUint16(10, true);
+  if (dF === -128 || sum === 0xFFFF) return null;
+  const fl = (sum - dF) / 2, fr = (sum + dF) / 2, ra = sum / 2, rl = ra - dR / 2, rr = ra + dR / 2;
+  return [fl, fr, rl, rr].map(x => { const n = Math.max(0, Math.min(4095, Math.round(x)));
+    return (n & 255).toString(16).padStart(2, '0') + (n >> 8).toString(16).padStart(2, '0'); }).join('');
+}
+function dlogMerge(d) {
+  const known = [], groups = []; let boot = null, grp = null, tyre = [null, null, null, null];
   for (const r of d.recs) {
     const dv = new DataView(r.buffer), t = dv.getUint16(0, true);
-    if (t === 0xFFFE) { boot = dv.getUint16(2, true); grp = null; continue; }   // power-up / sector header
+    if (t === 0xFFFE) { if (dv.getUint16(2, true) !== boot) tyre = [null, null, null, null]; boot = dv.getUint16(2, true); grp = null; continue; }   // power-up / sector header
+    if (t === 0xFFFD) {                                                       // tyre reading: wheel, psi x100, C+40, s since power-up
+      const w = dv.getUint8(2); if (w < 4) tyre[w] = [Math.round(dv.getUint16(3, true) / 10) / 10, dv.getUint8(5) - 40, dv.getUint16(6, true)];
+      continue;
+    }
     if (t === 0xFFFF || boot == null) continue;
     const b = i => dv.getUint8(i), brakeKnown = b(6) & 0x10;
     const row = [t + (b(6) >> 5) / 8, b(2) ? b(2) / 2 + 10 : null, b(3) ? b(3) / 2 + 10 : null, b(4) * 32, b(5) & 0x7F,
                  (b(6) & 0x0F) === 15 ? 255 : b(6) & 0x0F, b(7) === 255 ? null : b(7), brakeKnown ? (b(5) >> 7) : null];
+    if (r.length >= 12) {
+      row[8] = null; row[9] = dlWhlHex(dv);
+      const fr = tyre.map(x => x && t - x[2] <= STALE_S ? x : null);           // same staleness as the live tiles
+      if (fr.some(x => x)) { row[10] = fr.map(x => x ? x[0] : null); row[11] = fr.map(x => x ? x[1] : null); }
+    }
     const u0 = d.boots[boot];
     if (u0 != null) { row[0] += u0; known.push(row); }
     else { if (!grp) { grp = { at: known.length, rows: [] }; groups.push(grp); } grp.rows.push(row); }
