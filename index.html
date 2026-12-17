@@ -97,7 +97,10 @@
   .logbox canvas { touch-action: pan-y; cursor: grab; }   /* sideways drags go to the chart scroll, up/down scrolls the page */
   .scrollrow button.sel { border-color: var(--text); }
   .scrollrow.hidden { display: none; }
-  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin: 8px 0 2px; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin: 8px 0 2px; white-space: nowrap; overflow: hidden; min-height: 18px; align-items: center; }
+  .legend b { color: var(--text); font-weight: 600; margin-left: 5px; font-variant-numeric: tabular-nums; }
+  .legend .rdr { margin-left: auto; color: var(--text); font-variant-numeric: tabular-nums; }
+  .legend .brk { color: #e5484d; font-weight: 700; }
   .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
   .ctitle { font-size: 13px; color: var(--dim); margin-top: 8px; }
   canvas { width: 100%; display: block; touch-action: pan-y; }
@@ -187,9 +190,10 @@
     <button data-win="3600">1 h</button><button data-win="0">All</button>
     <span id="logInfo"></span>
   </div>
-  <div class="legend"><span><i style="background:#e8742a"></i>Oil</span><span><i style="background:#3b8fe0"></i>Coolant</span></div>
+  <div class="legend"><span><i style="background:#e8742a"></i>Oil<b id="rdOil"></b></span><span><i style="background:#3b8fe0"></i>Coolant<b id="rdCool"></b></span><span class="rdr" id="rdTime"></span></div>
   <canvas id="cTemp" data-h="170"></canvas>
   <div class="ctitle">Load % = throttle % × rpm / 6500 (100 = full throttle at redline). Dashed lines = gear changes (number = new gear). Red below 0 = brake pedal pressed. Drag the temperature graph sideways to scroll; touch and drag on the load graph to read the values.</div>
+  <div class="legend"><span><i style="background:#9aa3ad"></i>Load<b id="rdLoad"></b></span><span class="rdr" id="rdRpm"></span></div>
   <canvas id="cLoad" data-h="120"></canvas>
   <div class="scrollrow" id="scrollRow">
     <button id="panL" aria-label="Back in time">◀</button>
@@ -197,13 +201,12 @@
     <button id="panR" aria-label="Forward in time">▶</button>
     <button id="panLive" class="sel">Live</button>
   </div>
-  <div class="legend" style="margin-top:10px"><span><i style="background:#338ced"></i>Left side</span><span><i style="background:#e76624"></i>Right side</span><span>solid = front, dashed = rear</span></div>
+  <div class="ctitle" style="margin-top:12px">Tyre pressures (psi): left side blue, right side orange; solid = front, dashed = rear. Below: acceleration (+) and braking (−) in g, from road speed. Cornering g comes once the wheel-speed decode is verified. Touch any graph to read the values in the lines above each graph.</div>
+  <div class="legend"><span><i style="background:#338ced"></i><span id="rdL">Left</span></span><span><i style="background:#e76624"></i><span id="rdR">Right</span></span></div>
   <canvas id="cTyre" data-h="140"></canvas>
-  <div class="ctitle">Tyre pressures (psi). Below: acceleration (+) and braking (−) in g, from road speed. Cornering g comes once the wheel-speed decode is verified.</div>
+  <div class="legend"><span><i style="background:#9aa3ad"></i>Accel / braking<b id="rdG"></b></span></div>
   <canvas id="cG" data-h="100"></canvas>
-  <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="clearLog">Clear log</button></div>
-  <div id="tip" class="hidden"></div>
-</section>
+  <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="clearLog">Clear log</button></div></section>
 
 <script>
 // Must match bridge_standalone blePoll()
@@ -661,9 +664,17 @@ function accelOf(rows) {
     const r = rows[i]; if (r[6] == null) continue;
     let j = i; while (j > 0 && r[0] - rows[j - 1][0] <= 1.05 && rows[j - 1][6] != null && rows[j][0] - rows[j - 1][0] <= GAP_MAX) j--;
     const dt = r[0] - rows[j][0]; if (dt < 0.6) continue;
-    m.set(r, Math.round((r[6] - rows[j][6]) / 3.6 / dt / 9.81 * 100) / 100);
+    m.set(r, (r[6] - rows[j][6]) / 3.6 / dt / 9.81);
   }
-  return m;
+  // one bad speed sample makes a 1-row spike: median of 3 neighbours removes it; cap at road-car limits
+  const out = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const a = m.get(rows[i]); if (a == null) continue;
+    const nb = [rows[i - 1], rows[i], rows[i + 1]].map(r => r && m.get(r)).filter(x => x != null).sort((p, q) => p - q);
+    const med = nb.length === 3 ? nb[1] : a;
+    out.set(rows[i], Math.round(Math.max(-1.3, Math.min(0.8, med)) * 100) / 100);
+  }
+  return out;
 }
 function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, emptyMsg) {
   const rows = v.rows;
@@ -805,29 +816,29 @@ function drawLog() {
   gAcc = accelOf(rows);
   drawChart($('cG'), v, [{ color: G_C, label: true, fmt: a => (a >= 0 ? '+' : '') + a.toFixed(2) + 'g', get: r => gAcc.get(r) }],
             -1, 0.5, 0.5, 'g', false, null, false, 'Acceleration shows once speed is recorded');
-  const tip = $('tip');
-  if (!geo || hoverX == null || !rows.length) { tip.classList.add('hidden'); return; }
-  const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
-  let bi = 0; v.rc.forEach((c, i) => { if (Math.abs(c - tt) < Math.abs(v.rc[bi] - tt)) bi = i; });
-  const best = rows[bi];
-  tip.innerHTML = `<b>${best[8] ? '≈' : ''}${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)}</b><br>` +
-    `<i style="background:${OIL_C}"></i>Oil ${best[1] == null ? '--' : (+best[1]).toFixed(1)} °C<br><i style="background:${COOL_C}"></i>Coolant ${best[2] == null ? '--' : (+best[2]).toFixed(1)} °C<br>` +
-    `<i style="background:${LOAD_C}"></i>Load ${Math.round(loadOf(best[3], best[4]))} %<br>${best[3]} rpm · throttle ${best[4]} %` +
-    (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
-    (best[7] === 1 ? ` · <b style="color:${BRAKE_C}">BRAKE</b>` : '') +
-    (best[10] ? '<br>' + TYRES.map((t, i) => `${t} ${best[10][i] == null ? '--' : best[10][i].toFixed(1)}`).join(' · ') + ' psi' : '') +
-    (gAcc.get(best) != null ? `<br>${gAcc.get(best) >= 0 ? 'accel +' : 'braking '}${gAcc.get(best).toFixed(2)} g` : '');
-  tip.classList.remove('hidden');
-  const box = $('logbox').getBoundingClientRect(), cr = $('cTemp').getBoundingClientRect();
-  let left = cr.left - box.left + geo.X(v.rc[bi]) + 10;
-  if (left + tip.offsetWidth > box.width - 4) left -= tip.offsetWidth + 20;
-  left = Math.max(4, Math.min(box.width - tip.offsetWidth - 4, left));   // never off the screen edge
-  let top = cr.top - box.top + 4;
-  if (hoverSrc !== 'cTemp') {                                        // finger is on a lower chart: show the values above it
-    const lr = $(hoverSrc).getBoundingClientRect();
-    top = lr.top - box.top - tip.offsetHeight - 6;
+  // Values go in the legend line above each graph (no floating box over the charts).
+  // Crosshair = that moment; otherwise the newest row in view.
+  const rd = (id, s) => { const e = $(id); if (e.innerHTML !== s) e.innerHTML = s; };
+  let best = null;
+  if (geo && rows.length) {
+    if (hoverX != null) {
+      const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
+      let bi = 0; v.rc.forEach((c, i) => { if (Math.abs(c - tt) < Math.abs(v.rc[bi] - tt)) bi = i; });
+      best = rows[bi];
+    } else best = rows[rows.length - 1];
   }
-  tip.style.left = left + 'px'; tip.style.top = top + 'px';
+  if (!best) { for (const id of ['rdOil', 'rdCool', 'rdTime', 'rdLoad', 'rdRpm', 'rdG']) rd(id, ''); rd('rdL', 'Left'); rd('rdR', 'Right'); return; }
+  const f1 = x => x == null ? '--' : (+x).toFixed(1), ps = (i) => best[10] && best[10][i] != null ? best[10][i].toFixed(1) : '--';
+  rd('rdOil', f1(best[1]) + '°');
+  rd('rdCool', f1(best[2]) + '°');
+  rd('rdTime', `${best[8] ? '≈' : ''}${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)}`);
+  rd('rdLoad', Math.round(loadOf(best[3], best[4])) + ' %');
+  rd('rdRpm', `${best[3]} rpm · thr ${best[4]}%` + (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
+              (best[7] === 1 ? ' · <span class="brk">BRAKE</span>' : ''));
+  rd('rdL', `FL <b>${ps(0)}</b> &nbsp;RL <b>${ps(2)}</b>`);
+  rd('rdR', `FR <b>${ps(1)}</b> &nbsp;RR <b>${ps(3)}</b>`);
+  const g = gAcc.get(best);
+  rd('rdG', g == null ? '--' : (g >= 0 ? '+' : '') + g.toFixed(2) + ' g');
 }
 
 // Temp chart: drag sideways = scroll the timeline (finger follows the graph, so 1 min across the
