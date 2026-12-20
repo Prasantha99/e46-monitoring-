@@ -221,7 +221,10 @@
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Accel<b id="rdG"></b></span><span><i style="background:#c58af9"></i>Lateral<b id="rdLat"></b></span></div>
   <canvas id="cG" data-h="130"></canvas>
-  <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="clearLog">Clear log</button></div></section>
+  <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="logShare" hidden>Share / save file</button><button id="logCopy">Copy CSV</button><button id="clearLog">Clear log</button></div>
+  <div class="ctitle" id="logMsg"></div>
+  <textarea id="logText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
+</section>
 
 <h2>TPMS receiver log</h2>
 <section class="logbox" id="tplBox">
@@ -1204,7 +1207,7 @@ for (const id of ['cTemp', 'cLoad', 'cTyre', 'cG']) $(id).addEventListener('whee
   e.preventDefault();
   panTo(Math.max(cFirst() + logWin, curEnd() + d / 400 * logWin));   // ~400 px of scroll = one window
 }, { passive: false });
-$('csv').onclick = () => {
+function logCsvText() {
   // wheel columns: raw 0x1F0 hex + each wheel's u16 (little-endian, bytes 0-1 FL?, 2-3 FR?, 4-5 RL?, 6-7 RR?) - decode not verified yet
   const w16 = (h, i) => h ? parseInt(h.slice(i * 4 + 2, i * 4 + 4) + h.slice(i * 4, i * 4 + 2), 16) : '';
   const acc = accelOf(log), lat = lateralOf(log), ty = (r, k, i) => r[k] && r[k][i] != null ? r[k][i] : '';
@@ -1213,9 +1216,32 @@ $('csv').onclick = () => {
                      r[5] == null || r[5] === 255 ? '' : gearTxt(r[5]), r[6] ?? '', r[7] ?? '', acc.get(r) ?? '', lat.get(r) ? lat.get(r).g : '', lat.get(r) && lat.get(r).R ? Math.round(lat.get(r).R) : '', lat.get(r) && lat.get(r).slide ? lat.get(r).slide : '',
                      ty(r, 10, 0), ty(r, 10, 1), ty(r, 10, 2), ty(r, 10, 3), ty(r, 11, 0), ty(r, 11, 1), ty(r, 11, 2), ty(r, 11, 3),
                      r[9] ?? '', w16(r[9], 0), w16(r[9], 1), w16(r[9], 2), w16(r[9], 3)].join(','))];
+  return lines.join('\n');
+}
+const logCsvName = () => 'e46_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv';
+$('csv').onclick = () => {                                              // plain download (desktop; Bluefy ignores it)
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
-  a.download = 'e46_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv'; a.click();
+  a.href = URL.createObjectURL(new Blob([logCsvText()], { type: 'text/csv' }));
+  a.download = logCsvName(); a.click();
+};
+// Share sheet (works in Bluefy, owner 20 Dec) + Copy CSV backup, same as the TPMS receiver log section.
+$('logShare').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.csv', { type: 'text/csv' })] }));
+$('logShare').onclick = async () => {
+  if (!log.length) { $('logMsg').textContent = 'The log is empty.'; return; }
+  const name = logCsvName(), file = new File([logCsvText()], name, { type: 'text/csv' });
+  try { await navigator.share({ files: [file], title: name }); $('logMsg').textContent = ''; }
+  catch (e) { if (e.name !== 'AbortError') $('logMsg').textContent = 'Share failed: use Copy CSV.'; }
+};
+$('logCopy').onclick = () => {
+  if (!log.length) { $('logMsg').textContent = 'The log is empty.'; return; }
+  const txt = logCsvText(), rows = txt.split('\n').length - 1, msg = s => $('logMsg').textContent = s;
+  const ta = $('logText'); ta.hidden = false; ta.value = txt; ta.focus(); ta.select(); ta.setSelectionRange(0, txt.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  if (ok) { ta.blur(); msg(`Copied ${rows} rows. Paste into Claude (or Notes).`); return; }
+  if (navigator.clipboard && navigator.clipboard.writeText)
+    navigator.clipboard.writeText(txt).then(() => msg(`Copied ${rows} rows. Paste into Claude (or Notes).`))
+      .catch(() => msg('Copy blocked: long-press the text box below, Select All, Copy.'));
+  else msg('Copy blocked: long-press the text box below, Select All, Copy.');
 };
 $('clearLog').onclick = () => { if (confirm('Delete the recorded log?')) { log = []; saveLog(); drawLog(); } };
 window.addEventListener('resize', drawLog);
