@@ -230,6 +230,7 @@
     <button id="tplGet">Download TPMS log</button><button id="tplShare" hidden>Share / save file</button><button id="tplCopy" hidden>Copy CSV</button>
   </div>
   <div class="ctitle" id="tplMsg"></div>
+  <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
 
 <script>
@@ -480,7 +481,7 @@ function tplAsk(from) {
 }
 $('tplGet').onclick = () => {
   if (!cmdChr || !dlChr) { tplMsg('Connect to the board first (Connect button at the top).'); return; }
-  $('tplShare').hidden = $('tplCopy').hidden = true; tplCsv = null;
+  $('tplShare').hidden = $('tplCopy').hidden = $('tplText').hidden = true; tplCsv = null;
   tpl = { recs: new Map(), first: null, end: null, tries: 0, last: Date.now(), reqFrom: 0 };
   tplMsg('Reading the TPMS log from the board…'); tplAsk(0);
 };
@@ -526,8 +527,10 @@ function tplFinish() {
   tplCsv = lines.join('\n');
   tplName = 'tpms_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv';
   const holes = miss != null ? ' (some records could not be read)' : '';
-  tplMsg(`Got ${n} records (${frames} tyre frames)${holes}. Tap "Share / save file" or "Copy CSV".`);
-  $('tplShare').hidden = $('tplCopy').hidden = false;
+  tplMsg(`Got ${n} records (${frames} tyre frames)${holes}. Tap "Copy CSV", then paste into Claude.`);
+  $('tplCopy').hidden = false;
+  $('tplShare').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.csv', { type: 'text/csv' })] }));   // hidden where file sharing isn't offered
+  $('tplText').hidden = true;
 }
 $('tplShare').onclick = async () => {
   if (!tplCsv) return;
@@ -539,12 +542,24 @@ $('tplShare').onclick = async () => {
   a.href = URL.createObjectURL(file); a.download = tplName; a.click();
   tplMsg('If nothing was saved, use "Copy CSV" and paste it into Claude or Notes.');
 };
-$('tplCopy').onclick = async () => {
+// Copy (owner 20 Dec: saving a file does not work in Bluefy, copy + paste into Claude does). Order: the visible text box
+// selected + execCommand('copy') inside the tap (works in iOS WebViews), then the async clipboard API, and if both are
+// blocked the box stays selected/visible for a long-press -> Select All -> Copy.
+function tplSelectBox() {
+  const ta = $('tplText'); ta.hidden = false; ta.value = tplCsv;
+  ta.focus(); ta.select(); ta.setSelectionRange(0, tplCsv.length);
+  return ta;
+}
+$('tplCopy').onclick = () => {
   if (!tplCsv) return;
-  try { await navigator.clipboard.writeText(tplCsv); tplMsg('CSV copied. Paste it into Claude (or Notes).'); return; } catch (e) {}
-  const ta = document.createElement('textarea'); ta.value = tplCsv; document.body.appendChild(ta); ta.select();
-  const ok = document.execCommand('copy'); ta.remove();
-  tplMsg(ok ? 'CSV copied. Paste it into Claude (or Notes).' : 'Copy blocked by this browser.');
+  const ta = tplSelectBox();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  if (ok) { ta.blur(); tplMsg(`Copied ${tplCsv.split('\n').length - 1} rows. Paste into Claude (or Notes).`); return; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(tplCsv)
+      .then(() => tplMsg(`Copied ${tplCsv.split('\n').length - 1} rows. Paste into Claude (or Notes).`))
+      .catch(() => tplMsg('Copy blocked: long-press the text box below, Select All, Copy.'));
+  } else tplMsg('Copy blocked: long-press the text box below, Select All, Copy.');
 };
 // 12-byte records carry FR-FL, RR-RL and FL+FR (1/16 km/h): rebuild a 0x1F0-style hex for the lateral-g code.
 // The rear average isn't stored, so it is set equal to the front average (no SPIN flag on board rows).
