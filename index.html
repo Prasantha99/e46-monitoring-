@@ -223,21 +223,21 @@
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Accel<b id="rdG"></b></span><span><i style="background:#c58af9"></i>Lateral<b id="rdLat"></b></span></div>
   <canvas id="cG" data-h="130"></canvas>
-  <div class="logbar acts" style="margin-top:8px"><button id="csv">Save</button><button id="logShare" hidden>Share</button><button id="logCopy">Copy</button><button id="clearLog">Clear</button></div>
+  <div class="logbar acts" style="margin-top:8px"><button id="csv">Save</button><button id="logShare" hidden>Share</button><button id="logCopy">Copy</button><button id="logDrive">Drive</button><button id="clearLog">Clear</button></div>
   <div class="ctitle" id="logMsg"></div>
   <textarea id="logText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
 
 <h2>TPMS receiver log</h2>
 <section class="logbox" id="tplBox">
-  <div class="ctitle">Every tyre packet the board heard (saved on the board, kept through ignition off). Connect, tap Download, then Share or Copy it to Claude.</div>
+  <div class="ctitle">Every tyre packet the board heard (saved on the board, kept through ignition off). Connect, tap Download, then Share, Copy or send it to Drive.</div>
   <div class="logbar acts" style="margin-top:8px">
-    <button id="tplGet">Download</button><button id="tplShare" hidden>Share</button><button id="tplCopy" hidden>Copy</button>
+    <button id="tplGet">Download</button><button id="tplShare" hidden>Share</button><button id="tplCopy" hidden>Copy</button><button id="tplDrive" hidden>Drive</button>
   </div>
   <div class="ctitle" id="tplMsg"></div>
   <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
-<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v49</div>
+<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v50 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
 
 <script>
 // Must match bridge_standalone blePoll()
@@ -477,7 +477,8 @@ setInterval(() => { if (dl && dl.end != null && Date.now() - dl.last > 4000) dlo
 setInterval(() => { if (device && device.gatt.connected && document.visibilityState === 'visible') dlogCatchUp(); }, 120000);
 // ---- TPMS receiver log download (20 Dec): board keeps every tyre packet in flash; "TPL <index>" streams it as
 // 'U' u32 first u32 end | 'T' u32 index + 24-byte records | 'V' u32 end. Layout: bridge_standalone "TPMS PACKET LOG".
-const TPL_PROF = ['203k ref', '162k', '135k', '116k', '203k sync15/16', '203k carrier-sense', '203k AGC 42dB', '162k sync15 AGC42'];
+const TPL_PROF = ['203k ref', '162k', '135k', '116k', '203k sync15/16', '203k carrier-sense', '203k AGC 42dB', '162k sync15 AGC42',
+  'dev 34.9k', 'dev 41.3k', 'dev 57.1k', 'dev 63.5k', 'preamble PQT 4', 'preamble PQT 12', 'centre no shift', 'centre +44k'];
 const TPL_W = ['FL', 'FR', 'RL', 'RR'];
 let tpl = null, tplCsv = null, tplName = '';
 function tplMsg(s) { $('tplMsg').textContent = s; }
@@ -487,7 +488,7 @@ function tplAsk(from) {
 }
 $('tplGet').onclick = () => {
   if (!cmdChr || !dlChr) { tplMsg('Connect to the board first (Connect button at the top).'); return; }
-  $('tplShare').hidden = $('tplCopy').hidden = $('tplText').hidden = true; tplCsv = null;
+  $('tplShare').hidden = $('tplCopy').hidden = $('tplDrive').hidden = $('tplText').hidden = true; tplCsv = null;
   tpl = { recs: new Map(), first: null, end: null, tries: 0, last: Date.now(), reqFrom: 0 };
   tplMsg('Reading the TPMS log from the board…'); tplAsk(0);
 };
@@ -516,7 +517,7 @@ function tplFinish() {
     if (ty < 0xA1 || ty > 0xA3) continue;
     const tag = ty === 0xA1 ? r[3] : r[1], c = new Array(30).fill('');
     c[0] = u16(r, 16); c[1] = (u32(r, 18) / 1000).toFixed(1); c[2] = r[22] === 255 ? '' : r[22]; c[3] = r[23] & 1; c[4] = (r[23] >> 2) & 1;
-    c[6] = 'P' + (tag & 7) + ' ' + TPL_PROF[tag & 7]; c[7] = (tag >> 7) & 1; c[8] = (tag >> 6) & 1;
+    c[6] = 'P' + (tag & 15) + ' ' + TPL_PROF[tag & 15]; c[7] = (tag >> 7) & 1; c[8] = (tag >> 6) & 1;
     if (ty === 0xA1) {
       c[5] = 'frame'; frames++;
       c[9] = ['', 'OK', 'repaired', 'rejected'][r[1] & 3]; c[10] = (r[1] >> 2) & 1; c[11] = r[2] < 4 ? TPL_W[r[2]] : 'other';
@@ -533,8 +534,9 @@ function tplFinish() {
   tplCsv = lines.join('\n');
   tplName = 'tpms_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv';
   const holes = miss != null ? ' (some records could not be read)' : '';
-  tplMsg(`Got ${n} records (${frames} tyre frames)${holes}. Tap Share or Copy to send it to Claude.`);
-  $('tplCopy').hidden = false;
+  tplMsg(`Got ${n} records (${frames} tyre frames)${holes}. Tap Share, Copy or Drive.`);
+  $('tplCopy').hidden = $('tplDrive').hidden = false;
+  if (driveCfg()) driveSend('tpms', tplCsv, tplMsg);                  // auto-send after every pull once Drive is set up
   $('tplShare').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.csv', { type: 'text/csv' })] }));   // hidden where file sharing isn't offered
   $('tplText').hidden = true;
 }
@@ -566,6 +568,44 @@ $('tplCopy').onclick = () => {
       .then(() => tplMsg(`Copied ${tplCsv.split('\n').length - 1} rows. Paste into Claude (or Notes).`))
       .catch(() => tplMsg('Copy blocked: long-press the text box below, Select All, Copy.'));
   } else tplMsg('Copy blocked: long-press the text box below, Select All, Copy.');
+};
+// ---- Send logs to the owner's Google Drive (20 Dec): a Google Apps Script web app in their own account saves each
+// CSV into Drive folder "E46 logs" (script: drive_receiver.gs, not in this repo). Its address + secret are asked once
+// and kept ONLY in this phone's localStorage, never in the page source.
+const DRV_KEY = 'e46drive';
+function driveCfg() { try { return JSON.parse(localStorage.getItem(DRV_KEY) || 'null'); } catch (e) { return null; } }
+function driveSetup() {
+  const c = driveCfg() || {};
+  const url = prompt('Google Apps Script web app address (ends in /exec). Leave empty to turn Drive sending off.', c.url || '');
+  if (url === null) return driveCfg();
+  if (!url.trim()) { localStorage.removeItem(DRV_KEY); alert('Drive sending is off.'); return null; }
+  if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url.trim())) { alert('That is not a script.google.com address.'); return driveCfg(); }
+  const secret = prompt('Secret phrase (the same one you put in the script):', '');
+  if (!secret) return driveCfg();
+  const n = { url: url.trim(), secret };
+  localStorage.setItem(DRV_KEY, JSON.stringify(n)); return n;
+}
+$('driveSetup').onclick = e => { e.preventDefault(); driveSetup(); };
+async function driveSend(type, csv, msg) {
+  let c = driveCfg(); if (!c) c = driveSetup(); if (!c) { msg('Drive not set up: use Share or Copy.'); return false; }
+  msg('Sending to Drive…');
+  const body = JSON.stringify({ secret: c.secret, type, csv });
+  try {   // text/plain = a "simple" request: no CORS preflight, Apps Script answers after a redirect
+    const r = await fetch(c.url, { method: 'POST', body, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow' });
+    const j = await r.json();
+    if (j.ok) { msg(`Saved to Drive: ${j.name}`); return true; }
+    msg('Drive refused it: ' + j.err + (j.err === 'bad secret' ? ' (tap Drive setup at the bottom)' : '')); return false;
+  } catch (e) {
+    try { await fetch(c.url, { method: 'POST', body, mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' } });
+          msg('Sent to Drive (no reply to confirm: check the E46 logs folder). Share / Copy still work.'); return true; }
+    catch (e2) { msg('Drive send failed (no internet?): use Share or Copy.'); return false; }
+  }
+}
+$('tplDrive').onclick = () => { if (tplCsv) driveSend('tpms', tplCsv, tplMsg); };
+$('logDrive').onclick = () => {
+  const m = s => $('logMsg').textContent = s;
+  if (!log.length) { m('The log is empty.'); return; }
+  driveSend('drive', logCsvText(), m);
 };
 // 12-byte records carry FR-FL, RR-RL and FL+FR (1/16 km/h): rebuild a 0x1F0-style hex for the lateral-g code.
 // The rear average isn't stored, so it is set equal to the front average (no SPIN flag on board rows).
