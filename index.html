@@ -223,6 +223,15 @@
   <canvas id="cG" data-h="130"></canvas>
   <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="clearLog">Clear log</button></div></section>
 
+<h2>TPMS receiver log</h2>
+<section class="logbox" id="tplBox">
+  <div class="ctitle">Every tyre packet the board heard (saved on the board, kept through ignition off). Connect, then download; share or copy the CSV to Claude.</div>
+  <div class="logbar" style="margin-top:8px">
+    <button id="tplGet">Download TPMS log</button><button id="tplShare" hidden>Share / save file</button><button id="tplCopy" hidden>Copy CSV</button>
+  </div>
+  <div class="ctitle" id="tplMsg"></div>
+</section>
+
 <script>
 // Must match bridge_standalone blePoll()
 const SVC = 'e46e0001-7c1a-4b8e-9f3a-5d2c8b1a0e46';
@@ -422,6 +431,8 @@ function dlogRequest(from) {
   cmdChr.writeValue(enc('LOG ' + from)).catch(() => { dlNote = ''; });
 }
 function dlogPacket(dv) {
+  const ty0 = String.fromCharCode(dv.getUint8(0));
+  if (ty0 === 'U' || ty0 === 'T' || ty0 === 'V') { tplPacket(ty0, dv); return; }   // TPMS packet log download (20 Dec)
   if (!dl) return;
   dl.last = Date.now();
   const type = String.fromCharCode(dv.getUint8(0)), rec = o => new Uint8Array(dv.buffer.slice(dv.byteOffset + o, dv.byteOffset + o + 8));
@@ -457,6 +468,84 @@ function dlogFinishPass() {
 // a lost 'E' (or lost packets at the end) must not stall: finish the pass after 4 s of silence
 setInterval(() => { if (dl && dl.end != null && Date.now() - dl.last > 4000) dlogFinishPass(); }, 1000);
 setInterval(() => { if (device && device.gatt.connected && document.visibilityState === 'visible') dlogCatchUp(); }, 120000);
+// ---- TPMS receiver log download (20 Dec): board keeps every tyre packet in flash; "TPL <index>" streams it as
+// 'U' u32 first u32 end | 'T' u32 index + 24-byte records | 'V' u32 end. Layout: bridge_standalone "TPMS PACKET LOG".
+const TPL_PROF = ['203k ref', '162k', '135k', '116k', '203k sync15/16', '203k carrier-sense', '203k AGC 42dB', '162k sync15 AGC42'];
+const TPL_W = ['FL', 'FR', 'RL', 'RR'];
+let tpl = null, tplCsv = null, tplName = '';
+function tplMsg(s) { $('tplMsg').textContent = s; }
+function tplAsk(from) {
+  tpl.reqFrom = from; tpl.last = Date.now();
+  cmdChr.writeValue(enc('TPL ' + from)).catch(e => tplMsg('Request failed: ' + e.message));
+}
+$('tplGet').onclick = () => {
+  if (!cmdChr || !dlChr) { tplMsg('Connect to the board first (Connect button at the top).'); return; }
+  $('tplShare').hidden = $('tplCopy').hidden = true; tplCsv = null;
+  tpl = { recs: new Map(), first: null, end: null, tries: 0, last: Date.now(), reqFrom: 0 };
+  tplMsg('Reading the TPMS log from the board…'); tplAsk(0);
+};
+function tplPacket(type, dv) {
+  if (!tpl) return;
+  tpl.last = Date.now();
+  if (type === 'U') { if (tpl.first == null) tpl.first = dv.getUint32(1, true); tpl.end = dv.getUint32(5, true); }
+  else if (type === 'T') {
+    let i = dv.getUint32(1, true);
+    for (let o = 5; o + 24 <= dv.byteLength; o += 24) tpl.recs.set(i++, new Uint8Array(dv.buffer.slice(dv.byteOffset + o, dv.byteOffset + o + 24)));
+    if (tpl.end) tplMsg(`Reading the TPMS log… ${Math.min(100, Math.round(100 * tpl.recs.size / Math.max(1, tpl.end - tpl.first)))} %`);
+  } else if (type === 'V') { tpl.end = dv.getUint32(1, true); tplFinish(); }
+}
+setInterval(() => { if (tpl && tpl.end != null && Date.now() - tpl.last > 4000) tplFinish(); }, 1000);
+function tplFinish() {
+  let miss = null;
+  for (let i = tpl.first; i < tpl.end; i++) if (!tpl.recs.has(i)) { miss = i; break; }
+  if (miss != null && ++tpl.tries <= 8) { tplAsk(miss); return; }
+  const t = tpl; tpl = null;
+  const s8 = x => x > 127 ? x - 256 : x, hx = x => x.toString(16).toUpperCase().padStart(2, '0');
+  const u16 = (r, o) => r[o] | (r[o + 1] << 8), u32 = (r, o) => (r[o] | (r[o + 1] << 8) | (r[o + 2] << 16) | (r[o + 3] << 24)) >>> 0;
+  const lines = ['boot,t_s,kmh,engine,moving,type,profile,regs_ok,auto,status,voted,wheel,id,psi,tyre_c,rssi_dbm,freqest,copies,mm,f1,f2,raw,aa59,fails,frames,fifo_ovf,moving_s,covered_s,idle_avg_dbm,idle_max_dbm'];
+  let frames = 0, n = 0;
+  for (const k of [...t.recs.keys()].sort((a, b) => a - b)) {
+    const r = t.recs.get(k), ty = r[0];
+    if (ty < 0xA1 || ty > 0xA3) continue;
+    const tag = ty === 0xA1 ? r[3] : r[1], c = new Array(30).fill('');
+    c[0] = u16(r, 16); c[1] = (u32(r, 18) / 1000).toFixed(1); c[2] = r[22] === 255 ? '' : r[22]; c[3] = r[23] & 1; c[4] = (r[23] >> 2) & 1;
+    c[6] = 'P' + (tag & 7) + ' ' + TPL_PROF[tag & 7]; c[7] = (tag >> 7) & 1; c[8] = (tag >> 6) & 1;
+    if (ty === 0xA1) {
+      c[5] = 'frame'; frames++;
+      c[9] = ['', 'OK', 'repaired', 'rejected'][r[1] & 3]; c[10] = (r[1] >> 2) & 1; c[11] = r[2] < 4 ? TPL_W[r[2]] : 'other';
+      c[12] = hx(r[4]) + hx(r[5]) + hx(r[6]) + hx(r[7]); c[13] = (r[8] * 2.45 * 0.1450377).toFixed(1); c[14] = r[9] - 52;
+      c[15] = s8(r[13]); c[16] = s8(r[14]); c[17] = r[15]; c[18] = hx(r[12]); c[19] = hx(r[10]); c[20] = hx(r[11]);
+    } else if (ty === 0xA3) {
+      c[5] = 'fail'; c[15] = s8(r[2]); c[16] = s8(r[3]); c[21] = [...r.slice(4, 16)].map(hx).join('');
+    } else {
+      c[5] = 'summary'; c[22] = u16(r, 2); c[23] = u16(r, 4); c[24] = u16(r, 6); c[25] = r[8]; c[26] = u16(r, 10);
+      c[27] = u16(r, 14); c[28] = s8(r[12]); c[29] = s8(r[13]);
+    }
+    lines.push(c.join(',')); n++;
+  }
+  tplCsv = lines.join('\n');
+  tplName = 'tpms_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv';
+  const holes = miss != null ? ' (some records could not be read)' : '';
+  tplMsg(`Got ${n} records (${frames} tyre frames)${holes}. Tap "Share / save file" or "Copy CSV".`);
+  $('tplShare').hidden = $('tplCopy').hidden = false;
+}
+$('tplShare').onclick = async () => {
+  if (!tplCsv) return;
+  const file = new File([tplCsv], tplName, { type: 'text/csv' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: tplName }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a');                               // no file sharing here: plain download
+  a.href = URL.createObjectURL(file); a.download = tplName; a.click();
+  tplMsg('If nothing was saved, use "Copy CSV" and paste it into Claude or Notes.');
+};
+$('tplCopy').onclick = async () => {
+  if (!tplCsv) return;
+  try { await navigator.clipboard.writeText(tplCsv); tplMsg('CSV copied. Paste it into Claude (or Notes).'); return; } catch (e) {}
+  const ta = document.createElement('textarea'); ta.value = tplCsv; document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand('copy'); ta.remove();
+  tplMsg(ok ? 'CSV copied. Paste it into Claude (or Notes).' : 'Copy blocked by this browser.');
+};
 // 12-byte records carry FR-FL, RR-RL and FL+FR (1/16 km/h): rebuild a 0x1F0-style hex for the lateral-g code.
 // The rear average isn't stored, so it is set equal to the front average (no SPIN flag on board rows).
 function dlWhlHex(dv) {
