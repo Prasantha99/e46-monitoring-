@@ -96,6 +96,8 @@
   .logbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .logbar button { font-size: 14px; padding: 6px 10px; }
   .logbar button.sel { border-color: var(--text); }
+  .logbar.acts { flex-wrap: nowrap; }                       /* log action buttons: one even row (owner 20 Dec) */
+  .logbar.acts button { flex: 1 1 0; min-width: 0; white-space: nowrap; }
   /* normal-size controls (double-tap zoom is off page-wide, so fast taps are fine) */
   .scrollrow { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
   .scrollrow input { flex: 1; min-width: 0; height: 32px; accent-color: #7d8794; }
@@ -221,21 +223,21 @@
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Accel<b id="rdG"></b></span><span><i style="background:#c58af9"></i>Lateral<b id="rdLat"></b></span></div>
   <canvas id="cG" data-h="130"></canvas>
-  <div class="logbar" style="margin-top:8px"><button id="csv">Save CSV</button><button id="logShare" hidden>Share / save file</button><button id="logCopy">Copy CSV</button><button id="clearLog">Clear log</button></div>
+  <div class="logbar acts" style="margin-top:8px"><button id="csv">Save</button><button id="logShare" hidden>Share</button><button id="logCopy">Copy</button><button id="clearLog">Clear</button></div>
   <div class="ctitle" id="logMsg"></div>
   <textarea id="logText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
 
 <h2>TPMS receiver log</h2>
 <section class="logbox" id="tplBox">
-  <div class="ctitle">Every tyre packet the board heard (saved on the board, kept through ignition off). Connect, then download; share or copy the CSV to Claude.</div>
-  <div class="logbar" style="margin-top:8px">
-    <button id="tplGet">Download TPMS log</button><button id="tplShare" hidden>Share / save file</button><button id="tplCopy" hidden>Copy CSV</button>
+  <div class="ctitle">Every tyre packet the board heard (saved on the board, kept through ignition off). Connect, tap Download, then Share or Copy it to Claude.</div>
+  <div class="logbar acts" style="margin-top:8px">
+    <button id="tplGet">Download</button><button id="tplShare" hidden>Share</button><button id="tplCopy" hidden>Copy</button>
   </div>
   <div class="ctitle" id="tplMsg"></div>
   <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
-<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v48</div>
+<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v49</div>
 
 <script>
 // Must match bridge_standalone blePoll()
@@ -531,7 +533,7 @@ function tplFinish() {
   tplCsv = lines.join('\n');
   tplName = 'tpms_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv';
   const holes = miss != null ? ' (some records could not be read)' : '';
-  tplMsg(`Got ${n} records (${frames} tyre frames)${holes}. Tap "Copy CSV", then paste into Claude.`);
+  tplMsg(`Got ${n} records (${frames} tyre frames)${holes}. Tap Share or Copy to send it to Claude.`);
   $('tplCopy').hidden = false;
   $('tplShare').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.csv', { type: 'text/csv' })] }));   // hidden where file sharing isn't offered
   $('tplText').hidden = true;
@@ -544,7 +546,7 @@ $('tplShare').onclick = async () => {
   } catch (e) { if (e.name === 'AbortError') return; }
   const a = document.createElement('a');                               // no file sharing here: plain download
   a.href = URL.createObjectURL(file); a.download = tplName; a.click();
-  tplMsg('If nothing was saved, use "Copy CSV" and paste it into Claude or Notes.');
+  tplMsg('If nothing was saved, use Copy and paste it into Claude or Notes.');
 };
 // Copy (owner 20 Dec: saving a file does not work in Bluefy, copy + paste into Claude does). Order: the visible text box
 // selected + execCommand('copy') inside the tap (works in iOS WebViews), then the async clipboard API, and if both are
@@ -1226,12 +1228,13 @@ $('csv').onclick = () => {                                              // plain
   a.download = logCsvName(); a.click();
 };
 // Share sheet (works in Bluefy, owner 20 Dec) + Copy CSV backup, same as the TPMS receiver log section.
-$('logShare').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.csv', { type: 'text/csv' })] }));
+const canShareFile = !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.csv', { type: 'text/csv' })] }));
+$('logShare').hidden = !canShareFile; $('csv').hidden = canShareFile;      // phone: Share, laptop: Save (owner 20 Dec)
 $('logShare').onclick = async () => {
   if (!log.length) { $('logMsg').textContent = 'The log is empty.'; return; }
   const name = logCsvName(), file = new File([logCsvText()], name, { type: 'text/csv' });
   try { await navigator.share({ files: [file], title: name }); $('logMsg').textContent = ''; }
-  catch (e) { if (e.name !== 'AbortError') $('logMsg').textContent = 'Share failed: use Copy CSV.'; }
+  catch (e) { if (e.name !== 'AbortError') $('logMsg').textContent = 'Share failed: use Copy.'; }
 };
 $('logCopy').onclick = () => {
   if (!log.length) { $('logMsg').textContent = 'The log is empty.'; return; }
