@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<title>E46 live: guide</title>
+<link rel="icon" href="icon-192.png">
+<style>
+  body { margin: 0 auto; max-width: 640px; padding: 16px; background: #0b0d10; color: #e8ecf1; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 24px; margin: 12px 0 4px; } h2 { font-size: 18px; margin: 24px 0 6px; }
+  p { margin: 6px 0; } a { color: #4aa8ff; } dt { font-weight: 600; margin-top: 10px; } dd { margin: 0; color: #b3bcc7; }
+  .c { color: #4aa8ff; } .o { color: #3ccf7a; } .w { color: #ffb020; } .h { color: #ff4040; }
+  .t { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px 6px 0; border-top: 1px solid #262b33; font-size: 15px; vertical-align: top; } th { font-weight: 500; }
+</style>
+</head>
+<body>
+<a id="back" href="live.html">Back to the live page</a>
+<h1>What the numbers mean</h1>
+<p>This is a BMW E46 330ci sending its own data while it drives. What you see is usually 5 to 10 seconds behind the car. If the phone in the car loses signal, the page waits and carries on by itself.</p>
+
+<h2>Map</h2>
+<p>The orange dot is the car and the line is where it has just been. The map only shows when the driver shares their location.</p>
+
+<h2>Speed and engine</h2>
+<dl>
+  <dt>Gear</dt><dd>1 to 6, N for neutral, R for reverse. A dash means it is between gears.</dd>
+  <dt>Engine rpm</dt><dd>How fast the engine is turning. The bar goes amber near the point to change gear, and red at it.</dd>
+  <dt>Limit</dt><dd>The highest rpm the driver should use. It starts low while the oil is cold and rises to 6,500 once the oil reaches 95 °C.</dd>
+</dl>
+
+<h2>Colours</h2>
+<div class="t"><table>
+  <tr><th></th><th class="c">Cold</th><th class="o">Good</th><th class="w">Warning</th><th class="h">Critical</th></tr>
+  <tr><td>Oil °C</td><td>under 95</td><td>95–114</td><td>115–124</td><td>125 and up</td></tr>
+  <tr><td>Coolant °C</td><td>under 80</td><td>80–104</td><td>105–109</td><td>110 and up</td></tr>
+  <tr><td>Tyre psi</td><td></td><td>30–39.9</td><td>26–29.9 or 40–43.9</td><td>under 26, or 44 and up</td></tr>
+</table></div>
+
+<h2>Tyres</h2>
+<p>Each tyre sensor only sends now and then, so a reading can be a few minutes old.</p>
+
+<h2>Graphs</h2>
+<p>They show the last 5 minutes of driving. Touch a graph and slide your finger to read any moment.</p>
+<p>Slow stretches under 15 km/h are squeezed into a thin band, so the graph shows the real driving. A teal band means the car was stopped, a yellow one means it was crawling in traffic.</p>
+<script>document.getElementById('back').href = 'live.html' + location.hash;</script>
+</body>
+</html>

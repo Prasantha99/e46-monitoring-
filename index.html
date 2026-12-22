@@ -123,6 +123,8 @@
   #logInfo { color: var(--dim); font-size: 13px; margin-left: auto; }
   .sim { color: var(--warn); font-size: 13px; }
 
+  .liverow { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; color: var(--dim); }
+
   /* Phone (portrait): wrappers are invisible, everything stacks. */
   .top, .main, .side { display: contents; }
   /* Head unit (Kapud 1024x600, landscape): engine on the left, tyres on the right, all on one screen;
@@ -203,6 +205,7 @@
     <button data-win="3600">1 h</button><button data-win="0">All</button>
     <span id="logInfo"></span>
   </div>
+  <div class="legend" id="stKey"></div>
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#e8742a"></i>Oil<b id="rdOil"></b></span><span><i style="background:#3b8fe0"></i>Coolant<b id="rdCool"></b></span></div>
   <canvas id="cTemp" data-h="170"></canvas>
@@ -228,6 +231,16 @@
   <textarea id="logText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
 
+<h2>Live for friends</h2>
+<section class="logbox" id="liveBox">
+  <div class="ctitle">Anyone with your link sees the live numbers and the car on a map, in a normal browser. Keep this page open and on screen while you drive. Stops by itself after 3 hours.</div>
+  <div class="logbar acts" style="margin-top:8px"><button id="liveBtn">Start sharing</button><button id="liveLink">Copy link</button><button id="liveNew">New link</button></div>
+  <label class="liverow"><input type="checkbox" id="liveGps" checked> Show friends where the car is (this phone's GPS)</label>
+  <div class="ctitle" id="liveGpsMsg"></div>
+  <div class="ctitle" id="liveMsg"></div>
+  <input id="liveUrl" readonly hidden style="width:100%;margin-top:8px;font:12px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px;padding:8px;user-select:text;-webkit-user-select:text">
+</section>
+
 <h2>TPMS receiver log</h2>
 <section class="logbox" id="tplBox">
   <div class="ctitle">Every tyre packet the board heard (saved on the board, kept through ignition off). Connect, tap Download, then Share, Copy or send it to Drive.</div>
@@ -237,8 +250,9 @@
   <div class="ctitle" id="tplMsg"></div>
   <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
-<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v51 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
+<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v53 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
 
+<script src="drive_state.js"></script>
 <script>
 // Must match bridge_standalone blePoll()
 const SVC = 'e46e0001-7c1a-4b8e-9f3a-5d2c8b1a0e46';
@@ -267,7 +281,10 @@ $('tyres').innerHTML = TYRES.map((t, i) =>
    <div class="psi" id="tyP${i}">--<small>psi</small></div><div class="row"><span id="tyT${i}">-- °C</span><span id="tyB${i}"></span></div></div>`).join('');
 
 let tyreNow = [null, null, null, null];   // [psi, temp] per wheel while fresh (for the log), else null
+let tyreHex = null, peakHex = null;       // last raw packets, passed on to the friends' view
+const dvHex = dv => Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength), x => x.toString(16).padStart(2, '0')).join('');
 function renderTyres(dv) {
+  tyreHex = dvHex(dv);
   for (let i = 0; i < 4; i++) {
     const o = i * 5, age = dv.getUint8(o + 4), never = age === 255;
     const psi = dv.getUint16(o, true) / 100, temp = dv.getInt8(o + 2), st = dv.getUint8(o + 3);
@@ -289,6 +306,7 @@ function renderTyres(dv) {
 }
 
 function renderPeaks(dv) {
+  peakHex = dvHex(dv);
   const t = (o, div) => { const v = dv.getInt16(o, true); return v === -32768 ? '--' : (v / div).toFixed(0); };
   const u = (o, div) => { const v = dv.getUint16(o, true); return v ? (v / div).toFixed(0) : '--'; };
   [['D', 0], ['A', 8]].forEach(([s, b]) => {
@@ -510,12 +528,15 @@ function tplFinish() {
   const t = tpl; tpl = null;
   const s8 = x => x > 127 ? x - 256 : x, hx = x => x.toString(16).toUpperCase().padStart(2, '0');
   const u16 = (r, o) => r[o] | (r[o + 1] << 8), u32 = (r, o) => (r[o] | (r[o + 1] << 8) | (r[o + 2] << 16) | (r[o + 3] << 24)) >>> 0;
-  const lines = ['boot,t_s,kmh,engine,moving,type,profile,regs_ok,auto,status,voted,wheel,id,psi,tyre_c,rssi_dbm,freqest,copies,mm,f1,f2,raw,aa59,fails,frames,fifo_ovf,moving_s,covered_s,idle_avg_dbm,idle_max_dbm,ovf_erase,ovf_nvs,ovf_other,erases,nvs_writes,erase_max_ms,erase_max_boot_ms'];
+  const lines = ['boot,t_s,kmh,engine,moving,type,profile,regs_ok,auto,status,voted,wheel,id,psi,tyre_c,rssi_dbm,freqest,copies,mm,f1,f2,raw,aa59,fails,frames,fifo_ovf,moving_s,covered_s,idle_avg_dbm,idle_max_dbm,ovf_erase,ovf_nvs,ovf_other,erases,nvs_writes,erase_max_ms,erase_max_boot_ms,id_err,dump,part'];
   let frames = 0, n = 0;
   for (const k of [...t.recs.keys()].sort((a, b) => a - b)) {
     const r = t.recs.get(k), ty = r[0];
-    if (ty < 0xA1 || ty > 0xA4) continue;
-    const tag = ty === 0xA1 ? r[3] : r[1], c = new Array(37).fill('');
+    if (ty < 0xA1 || ty > 0xA5) continue;
+    const tag = ty === 0xA1 ? r[3] : r[1], c = new Array(40).fill('');
+    if (ty === 0xA5 && r[3]) {                                       // part of a whole failed capture (firmware 22 Dec): 20 raw bytes
+      c[5] = 'capture'; c[21] = [...r.slice(4, 24)].map(hx).join(''); c[38] = r[2]; c[39] = r[3]; lines.push(c.join(',')); n++; continue;
+    }
     c[0] = u16(r, 16); c[1] = (u32(r, 18) / 1000).toFixed(1); c[2] = r[22] === 255 ? '' : r[22]; c[3] = r[23] & 1; c[4] = (r[23] >> 2) & 1;
     c[6] = 'P' + (tag & 15) + ' ' + TPL_PROF[tag & 15]; c[7] = (tag >> 7) & 1; c[8] = (tag >> 6) & 1;
     if (ty === 0xA1) {
@@ -524,7 +545,9 @@ function tplFinish() {
       c[12] = hx(r[4]) + hx(r[5]) + hx(r[6]) + hx(r[7]); c[13] = (r[8] * 2.45 * 0.1450377).toFixed(1); c[14] = r[9] - 52;
       c[15] = s8(r[13]); c[16] = s8(r[14]); c[17] = r[15]; c[18] = hx(r[12]); c[19] = hx(r[10]); c[20] = hx(r[11]);
     } else if (ty === 0xA3) {
-      c[5] = 'fail'; c[15] = s8(r[2]); c[16] = s8(r[3]); c[21] = [...r.slice(4, 16)].map(hx).join('');
+      c[5] = 'fail'; c[15] = s8(r[2]); c[16] = s8(r[3]); c[21] = [...r.slice(4, 16)].map(hx).join(''); c[37] = r[23] >> 3;
+    } else if (ty === 0xA5) {
+      c[5] = 'capture'; c[15] = s8(r[7]); c[16] = s8(r[8]); c[37] = r[9]; c[38] = r[2]; c[39] = 0;
     } else if (ty === 0xA4) {                                      // flash erase / NVS write vs FIFO overflow (firmware 21 Dec)
       c[5] = 'flash'; c[30] = r[2]; c[31] = r[3]; c[32] = r[4]; c[33] = r[5]; c[34] = r[6]; c[35] = u16(r, 7); c[36] = u16(r, 9);
     } else {
@@ -660,7 +683,7 @@ function dlogMerge(d) {
   if (added) {
     log.sort((a, b) => a[0] - b[0]);
     if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
-    cCache = { n: 0, first: null, cs: [] }; saveLog();
+    cCache = null; saveLog();
   }
   return driveMin(addedT.sort((a, b) => a - b));
 }
@@ -721,7 +744,7 @@ $('demo').onclick = () => {
     let redline = 6500; for (const [c, r] of bands) if (oil < c) { redline = r; break; }
     const shiftAt = redline - 100;
     let target = rpm, rate = 1500;                                    // rpm/s
-    if (phase === 'idle') { gear = 0; thr = 0; target = 850; if (phaseT > 4 && spd < 1) { phase = 'pull'; gear = 1; phaseT = 0; } }
+    if (phase === 'idle') { gear = 0; thr = 0; target = 850; if (phaseT > 14 && spd < 1) { phase = 'pull'; gear = 1; phaseT = 0; } }
     else if (phase === 'pull') {
       thr = Math.min(100, thr + 200 * dt); target = shiftAt; rate = [0, 1900, 1300, 900][gear];
       if (rpm >= shiftAt - 5) {
@@ -756,7 +779,7 @@ $('demo').onclick = () => {
     render({ rpm: Math.round(rpm), coolant: cool, oil, thr: Math.round(thr), speed, redline, tone: redline - 150,
       rpmOk: true, dme2Ok: true, oilOk: true, spdOk: true, exOpen: ex, exClosed: !ex,
       shiftTone: rpm >= redline - 150, sim: true, gear: phase === 'shift' ? 255 : spd < 3 ? 0 : gear,
-      brake: phase === 'slow' || (phase === 'idle' && spd > 0.5) });
+      brake: phase === 'slow' || (phase === 'idle' && (spd > 0.5 || phaseT < 13)) });
     if (Math.round(t * 10) % 10 === 0) {
       const tb = new DataView(new ArrayBuffer(24));
       [0, 1, 2, 4].forEach((fl, i) => tb.setUint8(20 + i, Math.floor(t / 10) % 2 ? fl : [1, 0, 8, 4][i]));   // demo: cycle the 4 alerts
@@ -789,8 +812,13 @@ const loadOf = (rpm, thr) => Math.min(100, thr * rpm / 6500);
 
 setInterval(() => {
   const live = demoTimer || (device && device.gatt.connected);
-  if (!live || !lastD || !lastD.rpmOk) return;
-  log.push([Math.round(Date.now() / 100) / 10, lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
+  if (!live || !lastD) return;
+  liveSample();
+  if (!lastD.rpmOk) return;
+  logRow(Date.now()); drawLog();
+}, Math.round(1000 / LOG_HZ));
+function logRow(ms) {
+  log.push([Math.round(ms / 100) / 10, lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
             lastD.dme2Ok ? Math.round(lastD.coolant * 10) / 10 : null, lastD.rpm, lastD.dme2Ok ? lastD.thr : 0,
             lastD.gear === undefined ? 255 : lastD.gear,                  // [5] gear: 0 N, 1-6, 7 R, 255 unknown
             lastD.spdOk ? Math.round(lastD.speed * 10) / 10 : null,                // [6] km/h (missing in logs before 12 Dec)
@@ -799,14 +827,13 @@ setInterval(() => {
             whlHex,                                                       // [9] raw ASC 0x1F0 wheel speeds (hex, null = none)
             tyreNow.some(t => t) ? tyreNow.map(t => t ? t[0] : null) : null,   // [10] psi FL FR RL RR (null = not heard / stale)
             tyreNow.some(t => t) ? tyreNow.map(t => t ? t[1] : null) : null]); // [11] tyre air temp C, same order
-  if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
-  drawLog();
-}, Math.round(1000 / LOG_HZ));
+  if (log.length > LOG_MAX + 900) log.splice(0, log.length - LOG_MAX);   // in chunks: a trim makes the graph timeline start over
+}
 const saveLog = () => {                 // phone storage full: drop the oldest 10 % and try again
   if (demoTimer) return;
   for (let k = 0; k < 10; k++) {
     try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); return; }
-    catch (e) { if (log.length < 100) return; log.splice(0, Math.ceil(log.length / 10)); cCache = { n: 0, first: null, cs: [] }; }
+    catch (e) { if (log.length < 100) return; log.splice(0, Math.ceil(log.length / 10)); cCache = null; }
   }
 };
 // Demo never touches the real log: park it while the demo runs, restore it after.
@@ -817,21 +844,16 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 // "Drive time": the log only records while the page is open and connected (Bluefy stops when you leave
 // the app), so there are holes from seconds to days. The chart axis runs on drive time: EVERY hole over
-// GAP_MAX is squeezed to GAP_SHOW, so recorded stretches sit side by side (a line marks each join).
+// GAP_MAX is cut to 1 s, so recorded stretches sit side by side (a line marks each join).
 // cs[i] = drive time of log[i].
-const GAP_MAX = 3, GAP_SHOW = 1;
-let cCache = { n: 0, first: null, cs: [] };
-function cTimes() {
-  const n = log.length, f = n ? log[0][0] : null;
-  if (cCache.first !== f || cCache.n > n) cCache = { n: 0, first: f, cs: [] };   // log replaced / trimmed: rebuild
-  const cs = cCache.cs;
-  for (let i = cs.length; i < n; i++) {
-    if (!i) { cs.push(log[0][0]); continue; }
-    const gap = log[i][0] - log[i - 1][0];
-    cs.push(cs[i - 1] + (gap > GAP_MAX ? GAP_SHOW : gap));
-  }
-  cCache.n = n; return cs;
+const GAP_MAX = HOLE_S;
+// Slow stretches (under 15 km/h) are squeezed too: see drive_state.js. A band is ~5 % of the window wide.
+let cCache = null;
+function layout() {
+  const show = logWin ? logWin * 0.055 : Math.max(5, 2 ** Math.round(Math.log2(Math.max(1, log.length / LOG_HZ * 0.03))));
+  return cCache = driveLayout(log, r => [r[0], r[6]], show, cCache);
 }
+const cTimes = () => layout().cs;
 const cFirst = () => { const cs = cTimes(); return cs.length ? cs[0] : 0; };
 const cLast = () => { const cs = cTimes(); return cs.length ? cs[cs.length - 1] : 0; };
 const lowerIdx = (a, x) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; };
@@ -839,15 +861,21 @@ const lowerIdx = (a, x) => { let lo = 0, hi = a.length; while (lo < hi) { const 
 // Visible window [t0, t1] in drive time. With a window size the axis is always that wide
 // (1 min = 1 min even at the start); t1 = logEnd when scrolled back, else the newest sample.
 function view() {
-  const cs = cTimes();
-  if (!log.length) return { rows: [], rc: [], t0: 0, t1: 0 };
+  const { cs, bands } = layout();
+  if (!log.length) return { rows: [], rc: [], all: [], ac: [], bands: [], t0: 0, t1: 0 };
   const first = cs[0], last = cs[cs.length - 1];
-  if (!logWin) return { rows: log, rc: cs, t0: first, t1: Math.max(last, first + 1) };
+  // rows = what the graphs draw (nothing from inside a band); all = every sample in view, for the values above the graphs
+  const pack = (i0, i1, t0, t1) => {
+    const bs = bands.filter(b => b.b >= i0 && b.a < i1), rows = [], rc = []; let k = 0;
+    for (let i = i0; i < i1; i++) { while (k < bs.length && bs[k].b < i) k++; if (k < bs.length && i >= bs[k].a) continue; rows.push(log[i]); rc.push(cs[i]); }
+    return { rows, rc, all: log.slice(i0, i1), ac: cs.slice(i0, i1), i0, bands: bs, t0, t1 };
+  };
+  if (!logWin) return pack(0, log.length, first, Math.max(last, first + 1));
   let t1 = logEnd == null ? last : Math.min(last, Math.max(first + logWin, logEnd));
   if (t1 >= last) { logEnd = null; t1 = last; }
   const t0 = t1 - logWin;
   const i0 = lowerIdx(cs, t0), i1 = lowerIdx(cs, t1 + 1e-6);
-  return { rows: log.slice(i0, i1), rc: cs.slice(i0, i1), t0, t1 };
+  return pack(i0, i1, t0, t1);
 }
 
 // Scroll bar: hidden for "All" or when the whole log fits in the window.
@@ -964,6 +992,7 @@ const gapTxt = s => s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 864
 const TICK_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
 const TYRE_L = '#338ced', TYRE_R = '#e76624', G_C = '#9aa3ad';   // validated on #15181d (blue/orange pair, CVD-safe); axle = dash
 let gAcc = new Map();
+$('stKey').innerHTML = STATE_KEY;
 // Longitudinal g from road speed: speed change over ~1 s (3 rows), only inside one unbroken stretch.
 function accelOf(rows) {
   const m = new Map();
@@ -998,7 +1027,7 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
     g.save(); g.font = '10px system-ui, sans-serif'; g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText('brake', PAD.l - 3, y); g.restore();
   }
   const hasData = rows.length >= 2 && (!emptyMsg || rows.some(r => series.some(s => s.get(r) != null)));
-  if (!hasData) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText(emptyMsg || 'Recording starts when connected (3 samples/s)', w / 2, h / 2); return null; }
+  if (!hasData && !(v.bands.length && rows.length < 2)) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText(emptyMsg || 'Recording starts when connected (3 samples/s)', w / 2, h / 2); return null; }
   const rc = v.rc, t0 = v.t0, t1 = v.t1, span = Math.max(1, t1 - t0);   // rc = drive time of each row
   const X = t => PAD.l + (t - t0) / span * pw, Y = v => PAD.t + ph - (Math.min(yMax, Math.max(yMin, v)) - yMin) / (yMax - yMin) * ph;
   if (zones) {                                                       // slide moments: translucent band (behind the lines) + name on top
@@ -1027,7 +1056,8 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
   let labelEnd = -1e9;
   segs.forEach(([a, b], k) => {
     const off = rows[a][0] - rc[a];                                    // real time = drive time + off
-    const cA = k === 0 ? t0 : rc[a], cB = k === segs.length - 1 ? t1 : rc[b];
+    const bA = v.bands.filter(x => x.t1 <= rc[a]).pop(), bB = v.bands.find(x => x.t0 >= rc[b]);      // no clock ticks inside or across a band
+    const cA = k === 0 ? (bA ? bA.t1 : t0) : rc[a], cB = k === segs.length - 1 ? (bB ? bB.t0 : t1) : rc[b];
     for (let t = Math.ceil((cA + off) / step) * step; t <= cB + off; t += step) {
       const x = X(t - off);
       g.strokeStyle = '#1c2027'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
@@ -1041,6 +1071,7 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
   let gapLabelEnd = -1e9;
   for (let k = 1; k < segs.length; k++) {
     const a = segs[k][0], x = X((rc[a - 1] + rc[a]) / 2), gap = rows[a][0] - rows[a - 1][0], big = gap >= 60;
+    if (v.bands.some(b => b.t0 >= rc[a - 1] && b.t1 <= rc[a])) continue;      // a band sits here, not a hole
     g.strokeStyle = big ? '#5b6470' : '#3a414c'; g.lineWidth = big ? 2 : 1;
     g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
     if (!marks && big && x + 3 >= gapLabelEnd + 4) {
@@ -1072,6 +1103,8 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
         g.lineTo(p[p.length - 1][0], base); g.closePath(); g.fill();
       }
     }
+    const tail = v.bands[v.bands.length - 1], lr = v.all[v.all.length - 1];      // standing in a band right now: label the current value
+    if (tail && s.label && tail.b === v.i0 + v.all.length - 1 && s.get(lr) != null) lastPt = [v.ac[v.ac.length - 1], s.get(lr)];
     if (lastPt && s.label)                                           // direct end label, placed after all lines
       usedY.push({ txt: s.fmt ? s.fmt(lastPt[1]) : Math.round(lastPt[1]) + unit, x: X(lastPt[0]), y0: Y(lastPt[1]), color: s.color });
   }
@@ -1121,10 +1154,11 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
       if (m.t < t0 || m.t > t1) continue;
       const x = X(m.t);
       g.beginPath(); g.moveTo(x, PAD.t + 14); g.lineTo(x, PAD.t + ph); g.stroke();
-      if (x - lastLx >= 20) { g.fillStyle = '#e8ecf1'; g.fillText(m.label, x, PAD.t); lastLx = x; }   // skip labels that would collide
+      if (x - lastLx >= 20 && !v.bands.some(b => x > X(b.t0) - 8 && x < X(b.t1) + 8)) { g.fillStyle = '#e8ecf1'; g.fillText(m.label, x, PAD.t); lastLx = x; }   // skip labels that would collide
     }
     g.restore();
   }
+  drawBands(g, v.bands, X, PAD.l, PAD.t, ph, '#15181d');
   if (hoverX != null) {                                              // crosshair
     const x = Math.max(PAD.l, Math.min(w - PAD.r, hoverX));
     g.strokeStyle = '#7d8794'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
@@ -1139,9 +1173,9 @@ function drawLog() {
   const info = $('logInfo');
   const hm = t => new Date(t * 1000).toTimeString().slice(0, 5);
   const day = t => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  info.textContent = (dlNote ? dlNote + ' · ' : '') + (!log.length ? '' : `${Math.round((cLast() - cFirst()) / 60)} min recorded`) +
-    (logEnd != null && rows.length ? (() => {
-      const a = rows[0][0], b = rows[rows.length - 1][0];
+  info.textContent = (dlNote ? dlNote + ' · ' : '') + (!log.length ? '' : `${Math.round(layout().rec / 60)} min recorded`) +
+    (logEnd != null && v.all.length ? (() => {
+      const a = v.all[0][0], b = v.all[v.all.length - 1][0];
       return day(a) === day(b) ? ` · viewing ${hm(a)}–${hm(b)} ${day(b)}` : ` · viewing ${day(a)} ${hm(a)} – ${day(b)} ${hm(b)}`;
     })() : '');
   const geo = drawChart($('cTemp'), v, [
@@ -1156,8 +1190,8 @@ function drawLog() {
   drawChart($('cTyre'), v, TYRES.map((t, i) => ({
     color: i % 2 ? TYRE_R : TYRE_L, dash: i < 2 ? null : [5, 4], label: true,
     fmt: p => t + ' ' + p.toFixed(1), get: r => r[10] ? r[10][i] : null })), pMin, pMax, pStep, '', false, null, false, 'Tyres show once the sensors are heard');
-  gAcc = accelOf(rows);
-  gLat = lateralOf(rows);
+  gAcc = accelOf(v.all);
+  gLat = lateralOf(v.all);
   drawChart($('cG'), v, [{ color: G_C, label: true, fmt: a => (a >= 0 ? '+' : '') + a.toFixed(2) + 'g', get: r => gAcc.get(r) },
                          { color: LAT_C, label: true, fmt: a => (a >= 0 ? 'L ' : 'R ') + Math.abs(a).toFixed(2) + 'g',
                            get: r => { const x = gLat.get(r); return x && x.slide !== 'LOCK' ? x.g : null; } }],   // a locked wheel fakes lateral g
@@ -1166,13 +1200,13 @@ function drawLog() {
   // Values go in the legend line above each graph (no floating box over the charts).
   // Crosshair = that moment; otherwise the newest row in view.
   const rd = (id, s) => { const e = $(id); if (e.innerHTML !== s) e.innerHTML = s; };
-  let best = null;
-  if (geo && rows.length) {
+  let best = null, bi = v.all.length - 1;
+  if (geo && v.all.length) {
     if (hoverX != null) {
       const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
-      let bi = 0; v.rc.forEach((c, i) => { if (Math.abs(c - tt) < Math.abs(v.rc[bi] - tt)) bi = i; });
-      best = rows[bi];
-    } else best = rows[rows.length - 1];
+      bi = 0; v.ac.forEach((c, i) => { if (Math.abs(c - tt) < Math.abs(v.ac[bi] - tt)) bi = i; });
+    }
+    best = v.all[bi];
   }
   if (!best) { for (const id of ['rdOil', 'rdCool', 'rdLoad', 'rdRpm', 'rdG', 'rdLat']) rd(id, ''); rdS(''); rd('rdL', 'Left'); rd('rdR', 'Right'); return; }
   const f1 = x => x == null ? '--' : (+x).toFixed(1), ps = (i) => best[10] && best[10][i] != null ? best[10][i].toFixed(1) : '--';
@@ -1180,7 +1214,8 @@ function drawLog() {
   rd('rdCool', f1(best[2]) + '°');
   rdS(`${best[8] ? '≈' : ''}${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)} · ${best[3]} rpm` +
       (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
-      (best[7] === 1 ? ' · <span class="brk">BRAKE</span>' : ''));
+      (best[7] === 1 ? ' · <span class="brk">BRAKE</span>' : '') +
+      v.bands.filter(b => bi + v.i0 >= b.a && bi + v.i0 <= b.b).map(b => ` · <span style="color:${STATE_C[b.s]}">${b.s}</span>`).join(''));
   rd('rdLoad', Math.round(loadOf(best[3], best[4])) + ' %');
   rd('rdRpm', `thr ${best[4]}%`);
   rd('rdL', `FL <b>${ps(0)}</b> &nbsp;RL <b>${ps(2)}</b>`);
@@ -1291,6 +1326,108 @@ $('logCopy').onclick = () => {
 };
 $('clearLog').onclick = () => { if (confirm('Delete the recorded log?')) { log = []; saveLog(); drawLog(); } };
 window.addEventListener('resize', drawLog);
+
+// ---------------- live view for friends ----------------
+// Owner's phone -> (every ~2.5 s, one small POST with the secret) -> the owner's Apps Script -> friends poll it.
+// The script keeps the last few minutes in Google's cache only: nothing is stored in Drive or GitHub.
+// Friends' link holds the script's id + a random view code, which can only read. "New link" makes the old one useless.
+const LIVE_KEY = 'e46live', LIVE_MS = 2500, LIVE_HOURS = 3;
+let live = {}; try { live = JSON.parse(localStorage.getItem(LIVE_KEY) || '{}') || {}; } catch (e) {}
+const liveSave = () => localStorage.setItem(LIVE_KEY, JSON.stringify(live));
+const liveSid = Date.now().toString(36);
+let liveQ = [], liveN = 0, liveGq = [], liveWatch = null, liveOkMs = 0, liveHold = 0;
+const liveOn = () => live.until > Date.now();
+const liveMsg = t => { $('liveMsg').textContent = t; };
+const liveCode = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), x => 'abcdefghijkmnpqrstuvwxyz23456789'[x & 31]).join('');
+const liveFlags = d => ['rpmOk', 'dme2Ok', 'oilOk', 'spdOk', 'exOpen', 'exClosed', 'shiftTone', 'sim'].reduce((a, k, i) => a | (d[k] ? 1 << i : 0), 0);
+function liveSample() {                     // called with every log sample (3/s); only queues, never waits
+  if (!liveOn()) return;
+  const d = lastD, r1 = x => Math.round(x * 10) / 10;
+  liveQ.push([Date.now(), d.rpm, r1(d.coolant), r1(d.oil), d.thr, r1(d.speed), d.redline, d.tone, liveFlags(d),
+              d.gear === undefined ? 255 : d.gear, d.brake == null ? null : d.brake ? 1 : 0, whlHex]);
+  if (liveQ.length > 90) liveQ.splice(0, liveQ.length - 90);    // no signal: keep the last 30 s only
+}
+async function livePost(o) {
+  const c = driveCfg(); if (!c) throw new Error('Drive not set up');
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 12000);
+  try {
+    const r = await fetch(c.url, { method: 'POST', credentials: 'omit', signal: ac.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ secret: c.secret, type: 'live', code: live.code, sid: liveSid, ...o }) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.err === 'empty log' ? 'the Google script needs its update first' : j.err);
+  } finally { clearTimeout(to); }
+}
+async function livePump() {                 // one request at a time: a slow network just makes bigger, rarer packets
+  if (liveOn() && liveQ.length) {
+    const s = liveQ; liveQ = [];
+    const t = s[0][0], b = { t, s: s.map(x => [x[0] - t, ...x.slice(1)]), y: tyreHex, p: peakHex };
+    const gp = liveGq; liveGq = [];
+    if (liveGpsOn()) b.g = gp.map(p => [p[0] - t, p[1], p[2]]);              // no g at all = location switched off
+    try { await livePost({ n: ++liveN, live: b }); liveOkMs = Date.now();
+      if (!liveOn()) livePost({ n: ++liveN, end: 1 }).catch(() => {});        // stopped while this one was on its way
+      else if (Date.now() > liveHold) liveMsg('Sharing live.'); }
+    catch (e) { if (liveOn()) {
+      liveQ = s.concat(liveQ).slice(-90); liveGq = gp.concat(liveGq).slice(-60);
+      const why = e.name === 'AbortError' || e instanceof TypeError ? 'no answer (weak signal?)' : e.message;
+      liveMsg(`Not getting through: ${why}. Retrying.` + (liveOkMs ? ` Last sent ${Math.round((Date.now() - liveOkMs) / 1000)} s ago.` : ''));
+      await new Promise(r => setTimeout(r, 3000));
+    } }
+  } else if (live.until && !liveOn()) { live.until = 0; liveSave(); liveUi(); liveMsg('Sharing stopped after 3 hours.'); }
+  setTimeout(livePump, LIVE_MS);
+}
+const liveGpsOn = () => live.gps !== false;
+function liveGpsWatch() {
+  const want = liveOn() && liveGpsOn(), say = t => { $('liveGpsMsg').textContent = t; };
+  if (want && !navigator.geolocation) say('This app gives no location, so friends only see the numbers.');
+  else if (want && liveWatch == null) liveWatch = navigator.geolocation.watchPosition(p => {
+    const now = Date.now(), l = liveGq[liveGq.length - 1]; say('');
+    if (p.coords.accuracy > 200 || (l && now - l[0] < 900)) return;                       // skip wild fixes; at most 1 per second
+    liveGq.push([now, +p.coords.latitude.toFixed(5), +p.coords.longitude.toFixed(5)]);
+    if (liveGq.length > 60) liveGq.shift();
+  }, e => say(e.code === 1 ? 'Location is blocked: allow it for this app in the iPhone settings, then stop and start sharing.' : 'Waiting for a GPS position...'),
+  { enableHighAccuracy: true, maximumAge: 2000 });
+  if (!want) { if (liveWatch != null) navigator.geolocation.clearWatch(liveWatch); liveWatch = null; liveGq = []; say(''); }
+}
+function liveUi() {
+  $('liveBtn').textContent = liveOn() ? 'Stop sharing' : 'Start sharing';
+  $('liveBtn').style.borderColor = liveOn() ? 'var(--ok)' : '';
+  $('liveGps').checked = liveGpsOn(); liveGpsWatch();
+}
+function liveUrl() {
+  const m = /\/macros\/s\/([\w-]+)\/exec/.exec((driveCfg() || {}).url || '');
+  return m && live.code ? new URL('live.html', location.href.split('#')[0]).href.split('?')[0] + `#${m[1]}.${live.code}` : null;
+}
+function liveReady() {
+  if (!driveCfg() && !driveSetup()) { liveMsg('Set up Drive first (it uses the same Google script).'); return false; }
+  if (!live.code) { live.code = liveCode(); liveSave(); }
+  return true;
+}
+function liveCopy() {
+  liveHold = Date.now() + 10000;            // keep the copy message readable
+  if (!liveReady()) return;
+  const u = liveUrl(); if (!u) { liveMsg('The Drive address must end in /exec.'); return; }
+  const i = $('liveUrl'); i.hidden = false; i.value = u; i.focus(); i.select(); i.setSelectionRange(0, u.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  if (ok) { i.blur(); liveMsg('Link copied. Send it to your friends.'); }
+  else if (navigator.clipboard) navigator.clipboard.writeText(u).then(() => liveMsg('Link copied. Send it to your friends.')).catch(() => liveMsg('Long-press the link below and copy it.'));
+  else liveMsg('Long-press the link below and copy it.');
+}
+{
+  $('liveBtn').onclick = () => {
+    if (liveOn()) { live.until = 0; liveSave(); liveQ = []; liveUi(); liveMsg('Sharing stopped.'); livePost({ n: ++liveN, end: 1 }).catch(() => {}); return; }
+    if (!liveReady()) return;
+    live.until = Date.now() + LIVE_HOURS * 3600e3; liveSave(); liveUi(); liveMsg('Sharing starts when the car is connected.');
+  };
+  $('liveLink').onclick = liveCopy;
+  $('liveNew').onclick = () => {
+    if (!confirm('Make a new link? The old one stops working.')) return;
+    if (live.code && liveOn()) livePost({ n: ++liveN, end: 1 }).catch(() => {});
+    live.code = null; liveSave(); liveCopy();
+  };
+  $('liveGps').onchange = e => { live.gps = e.target.checked; liveSave(); liveUi(); };
+  liveUi(); livePump();
+}
+
 drawLog();
 
 if ('serviceWorker' in navigator)

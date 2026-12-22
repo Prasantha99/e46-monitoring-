@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<meta name="robots" content="noindex">
+<title>E46 live</title>
+<link rel="icon" href="icon-192.png">
+<style>
+  :root { --bg: #0b0d10; --card: #15181d; --line: #262b33; --text: #e8ecf1; --dim: #98a2af;
+          --cold: #4aa8ff; --ok: #3ccf7a; --warn: #ffb020; --hot: #ff5a5a; --accent: #ff7a1a; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 560px; padding: 16px 16px 40px; background: var(--bg); color: var(--text);
+         font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 26px; margin: 4px 0 2px; }
+  #status { color: var(--dim); margin: 0 0 16px; display: flex; align-items: center; gap: 8px; min-height: 24px; }
+  #dot { width: 11px; height: 11px; border-radius: 50%; background: var(--dim); flex: none; }
+  #dot.on { background: var(--ok); } #dot.busy { background: var(--warn); }
+  .card { background: var(--card); border-radius: 18px; padding: 18px; margin: 0 0 16px; }
+  .card h2 { font-size: 16px; font-weight: 600; color: var(--dim); margin: 0 0 6px; }
+  .big { font-size: 76px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .mid { font-size: 52px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .big small, .mid small { font-size: 20px; font-weight: 500; color: var(--dim); margin-left: 6px; }
+  .split { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+  .say { font-size: 17px; margin-top: 6px; color: var(--dim); }
+  .gear { text-align: right; } .gear b { display: block; font-size: 52px; line-height: 1.05; color: var(--accent); } .gear span { color: var(--dim); }
+  .bar { height: 16px; border-radius: 8px; background: #0d1014; overflow: hidden; margin-top: 14px; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: 8px; background: var(--ok); transition: width .3s linear; }
+  .cold { color: var(--cold); } .ok { color: var(--ok); } .warn { color: var(--warn); } .hot { color: var(--hot); }
+  .tyres { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; margin-top: 10px; }
+  .tyres div { min-width: 0; } .tyres b { display: block; font-size: 38px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .tyres b small { font-size: 16px; font-weight: 500; color: var(--dim); margin-left: 4px; } .tyres div > span { color: var(--dim); font-size: 15px; display: block; }
+  .row { display: flex; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); font-size: 18px; }
+  .row:first-of-type { border-top: 0; } .row b { font-variant-numeric: tabular-nums; }
+  .key { display: flex; gap: 18px; font-size: 15px; color: var(--dim); margin-bottom: 6px; flex-wrap: wrap; }
+  .key i { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; } .key b { color: var(--text); margin-left: 4px; font-variant-numeric: tabular-nums; }
+  canvas.g { display: block; width: 100%; height: 170px; touch-action: pan-y; }
+  #mapCard { padding: 0; overflow: hidden; }
+  #map { position: relative; height: 320px; overflow: hidden; background: #1c2027; }
+  #tiles img { position: absolute; left: 0; top: 0; width: 256px; height: 256px; user-select: none; pointer-events: none; }
+  #trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .zoom { position: absolute; right: 12px; top: 12px; display: grid; gap: 8px; }
+  .zoom button { width: 44px; height: 44px; font-size: 24px; line-height: 1; border: 0; border-radius: 12px; background: var(--card); color: var(--text); touch-action: manipulation; }
+  .attr { position: absolute; right: 0; bottom: 0; font-size: 11px; background: #ffffffd9; color: #222; padding: 1px 6px; } .attr a { color: #222; }
+  .mapfoot { padding: 14px 18px; display: flex; justify-content: space-between; gap: 12px; color: var(--dim); }
+  a { color: var(--cold); }
+  .stale .big, .stale .mid, .stale .gear b, .stale .tyres b, .stale .mid span, .stale .tyres b span { color: var(--dim); }
+  .foot { text-align: center; margin-top: 24px; font-size: 17px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>E46 330ci, live</h1>
+<p id="status"><span id="dot"></span><span id="stTxt">Looking for the car...</span></p>
+
+<section class="card" id="mapCard" hidden>
+  <div id="map"><div id="tiles"></div><canvas id="trail"></canvas>
+    <div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button></div>
+    <div class="attr">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div></div>
+  <div class="mapfoot"><span id="mapTxt">The car is here</span><a id="mapA" target="_blank" rel="noopener">Open map</a></div>
+</section>
+
+<section class="card">
+  <h2>Speed</h2>
+  <div class="split"><div class="big"><span id="spd">--</span><small>km/h</small></div><div class="gear"><b id="gear">-</b><span>gear</span></div></div>
+  <div class="say" id="spdSay">&nbsp;</div>
+</section>
+
+<section class="card">
+  <h2>Engine</h2>
+  <div class="mid"><span id="rpm">--</span><small>rpm</small></div>
+  <div class="bar"><i id="rpmBar"></i></div>
+  <div class="say" id="rpmSay">&nbsp;</div>
+</section>
+
+<section class="card"><h2>Oil temperature</h2><div class="mid"><span id="oil">--</span><small>°C</small></div><div class="say" id="oilSay">&nbsp;</div></section>
+<section class="card"><h2>Coolant temperature</h2><div class="mid"><span id="cool">--</span><small>°C</small></div><div class="say" id="coolSay">&nbsp;</div></section>
+
+<section class="card">
+  <h2>Tyre pressures</h2>
+  <div class="tyres" id="tyres"></div>
+</section>
+
+<section class="card"><h2>Speed, last 5 minutes of driving</h2><div class="key"><span id="kSpd">&nbsp;</span><span id="stKey" style="display:contents"></span></div><canvas class="g" id="gSpd"></canvas></section>
+<section class="card"><h2>Temperatures, last 5 minutes of driving</h2>
+  <div class="key"><span><i style="background:#e8742a"></i>Oil<b id="kOil"></b></span><span><i style="background:#3b8fe0"></i>Coolant<b id="kCool"></b></span><span id="kT"></span></div>
+  <canvas class="g" id="gTemp"></canvas></section>
+
+<section class="card">
+  <h2>Highest this drive</h2>
+  <div class="row"><span>Speed</span><b id="pS">--</b></div>
+  <div class="row"><span>Engine</span><b id="pR">--</b></div>
+  <div class="row"><span>Oil</span><b id="pO">--</b></div>
+  <div class="row"><span>Coolant</span><b id="pC">--</b></div>
+</section>
+<p class="foot"><a id="guide" href="guide.html">What do these numbers mean?</a></p>
+
+<script src="drive_state.js"></script>
+<script>
+// Friends' view: live.html#<web app id>.<view code>. Read only: it can only ask the owner's script for the latest packets.
+const $ = id => document.getElementById(id);
+const M = /^#([\w-]{20,})\.([A-Za-z0-9]{16,64})$/.exec(location.hash);
+$('guide').href = 'guide.html' + location.hash;
+addEventListener('hashchange', () => location.reload());
+const FEED = M && `https://script.google.com/macros/s/${M[1]}/exec?live=${M[2]}`;
+const POLL = 2500, IDLE = 15000, KEEP_S = 300, GAP_S = 5;
+
+// ---- state. Sample: [ms, rpm, coolant, oil, throttle, km/h, redline, tone, flags, gear, brake, wheels]
+let hist = [], trail = [], q = [], gq = [], off = null, lastT = 0, lastG = 0, sid = null, since = 0;
+let ageMs = Infinity, ended = false, fails = 0, everLive = false;
+const has = (a, bit) => a && !!(a[8] & 1 << bit);          // 0 rpm ok, 1 coolant ok, 2 oil ok, 3 speed ok
+const txt = (id, s) => { const e = $(id); if (e.textContent !== s) e.textContent = s; };
+
+const TEMP = { oil: [95, 115, 125], cool: [80, 105, 110] };  // same limits as the owner's dashboard
+function temp(id, v, b) {
+  const k = v == null ? 0 : v < b[0] ? 1 : v < b[1] ? 2 : v < b[2] ? 3 : 4;
+  txt(id, v == null ? '--' : String(Math.round(v)));
+  $(id).className = ['', 'cold', 'ok', 'warn', 'hot'][k];
+  txt(id + 'Say', ['No reading yet', 'Still warming up', 'Just right', 'Getting hot', 'Too hot'][k]);
+}
+function show(a) {
+  const rpmOk = has(a, 0), off_ = rpmOk && a[1] < 100, sp = has(a, 3) ? Math.round(a[5]) : null, g = a[9];
+  txt('spd', sp == null ? '--' : String(sp));
+  txt('gear', g === 0 ? 'N' : g === 7 ? 'R' : g >= 1 && g <= 6 ? String(g) : '-');
+  txt('spdSay', sp == null ? ' ' : sp < 1 ? 'Standing still' : a[10] ? 'Braking' : a[4] > 60 ? 'Accelerating hard' : 'On the move');
+  txt('rpm', !rpmOk ? '--' : off_ ? '0' : a[1].toLocaleString('en'));
+  $('rpmBar').style.width = rpmOk ? Math.min(100, a[1] / 70) + '%' : '0';
+  $('rpmBar').style.background = a[1] >= a[7] ? 'var(--hot)' : a[1] >= a[6] - 800 ? 'var(--warn)' : 'var(--ok)';
+  txt('rpmSay', !rpmOk ? 'No reading yet' : off_ ? 'Engine is off' : a[6] < 6500 ? `Cold engine: limit is ${a[6].toLocaleString('en')} for now` : `Limit is ${a[6].toLocaleString('en')}`);
+  temp('oil', has(a, 2) ? a[3] : null, TEMP.oil); temp('cool', has(a, 1) ? a[2] : null, TEMP.cool);
+}
+const hexDv = h => new DataView(Uint8Array.from(h.match(/../g) || [], x => parseInt(x, 16)).buffer);
+const WHEEL = ['Front left', 'Front right', 'Rear left', 'Rear right'];
+$('tyres').innerHTML = WHEEL.map((w, i) => `<div><span>${w}</span><b><span id="t${i}">--</span><small>psi</small></b><span id="s${i}">Not heard yet</span></div>`).join('');
+function tyres(h) {
+  const d = hexDv(h); if (d.byteLength < 20) return;
+  for (let i = 0; i < 4; i++) {
+    const age = d.getUint8(i * 5 + 4), p = d.getUint16(i * 5, true) / 100, never = age === 255, old = never || age === 254;
+    const al = d.byteLength >= 24 && !old ? d.getUint8(20 + i) : 0;
+    const bad = al & 12 || p < 26 || p >= 44, meh = al & 3 || p < 30 || p >= 40;
+    txt('t' + i, never ? '--' : p.toFixed(1)); $('t' + i).className = never ? '' : bad ? 'hot' : meh ? 'warn' : 'ok';
+    txt('s' + i, never ? 'Not heard yet' : al & 8 ? 'Losing air' : bad ? (p < 30 ? 'Very low' : 'Very high') : meh ? (p >= 40 || al & 1 ? 'A bit high' : 'A bit low') : old ? 'Good a while ago' : 'Good');
+  }
+}
+function peaks(h) {
+  const d = hexDv(h); if (d.byteLength < 8) return;
+  const t = o => { const v = d.getInt16(o, true); return v === -32768 ? '--' : Math.round(v / 10) + ' °C'; };
+  const s = d.getUint16(6, true), r = d.getUint16(4, true);
+  txt('pO', t(0)); txt('pC', t(2)); txt('pR', r ? r.toLocaleString('en') + ' rpm' : '--'); txt('pS', s ? Math.round(s / 10) + ' km/h' : '--');
+}
+
+// ---- map: OpenStreetMap tiles, always centred on the car, with its trail
+let zoom = 15; const tiles = new Map();
+const px = (la, lo, z) => { const n = 256 * 2 ** z, s = Math.sin(la * Math.PI / 180); return [(lo + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; };
+function drawMap() {
+  if (!trail.length) return;
+  const box = $('map'), w = box.clientWidth, h = box.clientHeight, car = trail[trail.length - 1], [cx, cy] = px(car[1], car[2], zoom);
+  const x0 = Math.round(cx - w / 2), y0 = Math.round(cy - h / 2), max = 2 ** zoom, want = new Set();
+  for (let x = Math.floor(x0 / 256); x * 256 < x0 + w; x++) for (let y = Math.floor(y0 / 256); y * 256 < y0 + h; y++) {
+    if (y < 0 || y >= max) continue;
+    const k = `${zoom}/${(x % max + max) % max}/${y}`; want.add(k);
+    let im = tiles.get(k); if (!im) { im = new Image(); im.alt = ''; im.src = `https://tile.openstreetmap.org/${k}.png`; tiles.set(k, im); $('tiles').append(im); }
+    im.style.transform = `translate(${x * 256 - x0}px,${y * 256 - y0}px)`;
+  }
+  for (const [k, im] of tiles) if (!want.has(k)) { im.remove(); tiles.delete(k); }
+  const g = canvas($('trail'), w, h);
+  g.lineJoin = g.lineCap = 'round';
+  for (const [c, lw] of [['#ffffff', 8], ['#d9480f', 5]]) {
+    g.strokeStyle = c; g.lineWidth = lw; g.beginPath(); let p = null;
+    for (const r of trail) { const [x, y] = px(r[1], r[2], zoom); if (p && r[0] - p[0] < 60000) g.lineTo(x - x0, y - y0); else g.moveTo(x - x0, y - y0); p = r; }
+    g.stroke();
+  }
+  g.beginPath(); g.arc(w / 2, h / 2, 11, 0, 7); g.fillStyle = '#d9480f'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+  $('mapA').href = `https://www.openstreetmap.org/?mlat=${car[1]}&mlon=${car[2]}#map=16/${car[1]}/${car[2]}`;
+}
+function mapShow(on) { if (!on) { trail = []; gq = []; } const s = on && trail.length > 0; if ($('mapCard').hidden === s) { $('mapCard').hidden = !s; } if (s) drawMap(); }
+$('zin').onclick = () => { zoom = Math.min(18, zoom + 1); drawMap(); };
+$('zout').onclick = () => { zoom = Math.max(10, zoom - 1); drawMap(); };
+
+// ---- graphs (last 5 minutes of driving; touch or point to read a moment)
+function canvas(c, w, h) {
+  const r = devicePixelRatio || 1; if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+  const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h); return g;
+}
+let lay = null; $('stKey').innerHTML = STATE_KEY;
+let hover = null;                                             // 0..1 across the plot, shared by both graphs
+const PL = 38, PR = 10, PT = 8, PB = 24;
+function graph(id, lines, lo, hi, step) {     // time axis = driving time: slow stretches are thin bands (drive_state.js)
+  const c = $(id), w = c.clientWidth, h = c.clientHeight, g = canvas(c, w, h), n = hist.length, cs = lay.cs, t1 = n ? cs[n - 1] : 0, t0 = t1 - KEEP_S;
+  const X = t => PL + (t - t0) / KEEP_S * (w - PL - PR), Y = v => PT + (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo) * (h - PT - PB);
+  g.font = '13px system-ui, sans-serif'; g.fillStyle = '#98a2af'; g.strokeStyle = '#262b33'; g.lineWidth = 1; g.textBaseline = 'middle'; g.textAlign = 'right';
+  for (let v = lo; v <= hi; v += step) { g.beginPath(); g.moveTo(PL, Y(v)); g.lineTo(w - PR, Y(v)); g.stroke(); g.fillText(v, PL - 7, Y(v)); }
+  g.textBaseline = 'bottom'; g.textAlign = 'left'; g.fillText('earlier', PL, h); g.textAlign = 'right'; g.fillText('now', w - PR, h);
+  const bands = lay.bands.filter(b => b.t1 > t0); let i0 = n; while (i0 && cs[i0 - 1] >= t0) i0--;
+  for (const l of lines) {
+    g.strokeStyle = l.c; g.lineWidth = 2.5; g.lineJoin = 'round'; g.beginPath(); let p = 0;
+    let k = 0;
+    for (let i = i0; i < n; i++) {
+      while (k < bands.length && bands[k].b < i) k++;
+      const a = hist[i], v = k < bands.length && i >= bands[k].a ? null : l.v(a); if (v == null) { p = 0; continue; }
+      if (p && a[0] - p < GAP_S * 1000) g.lineTo(X(cs[i]), Y(v)); else g.moveTo(X(cs[i]), Y(v)); p = a[0];
+    }
+    g.stroke();
+  }
+  drawBands(g, bands, X, PL, PT, h - PT - PB, '#15181d');
+  if (hover != null && hist.length) { const x = PL + hover * (w - PL - PR); g.strokeStyle = '#98a2af'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PT); g.lineTo(x, h - PB); g.stroke(); }
+}
+const vS = a => has(a, 3) ? a[5] : null, vO = a => has(a, 2) ? a[3] : null, vC = a => has(a, 1) ? a[2] : null;
+function graphs() {
+  lay = driveLayout(hist, a => [a[0] / 1000, vS(a)], KEEP_S * 0.055, lay);
+  const cs = lay.cs, n = hist.length, tail = lay.bands[lay.bands.length - 1];
+  if (tail && tail.b === n - 1) txt('spdSay', tail.s === 'Stopped' ? 'Stopped' : 'In traffic');
+  const top = Math.max(100, ...hist.filter((a, i) => cs[i] >= cs[n - 1] - KEEP_S).map(a => vS(a) || 0)), sHi = Math.ceil(top / 50) * 50;
+  graph('gSpd', [{ c: '#ff7a1a', v: vS }], 0, sHi, 50); graph('gTemp', [{ c: '#e8742a', v: vO }, { c: '#3b8fe0', v: vC }], 20, 140, 40);
+  let a = hist[hist.length - 1]; if (!a) return;
+  let when = 'now';
+  if (hover != null) { const t = cs[n - 1] - (1 - hover) * KEEP_S; let j = 0; for (let i = 1; i < n; i++) if (Math.abs(cs[i] - t) < Math.abs(cs[j] - t)) j = i; a = hist[j]; when = new Date(a[0]).toTimeString().slice(0, 8); }
+  const f = (v, u) => v == null ? '--' : Math.round(v) + u;
+  $('kSpd').innerHTML = `<b style="margin:0">${f(vS(a), ' km/h')}</b> ${when}`; txt('kOil', f(vO(a), '°')); txt('kCool', f(vC(a), '°')); txt('kT', when);
+}
+for (const id of ['gSpd', 'gTemp']) {
+  const c = $(id), at = e => { const r = c.getBoundingClientRect(); hover = Math.max(0, Math.min(1, (e.clientX - r.left - PL) / (r.width - PL - PR))); graphs(); };
+  c.onpointerdown = at; c.onpointermove = at; c.onpointerleave = c.onpointercancel = () => { hover = null; graphs(); };
+}
+addEventListener('resize', () => { drawMap(); graphs(); });
+
+// ---- feed: poll, then play it back at real speed a few seconds behind the car
+const ago = ms => ms < 90000 ? Math.round(ms / 1000) + ' seconds' : ms < 5400000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 3600000) + ' hours';
+function status() {
+  let s, c = '';
+  if (!FEED) s = 'This link is incomplete. Ask for it again.';
+  else if (fails > 2) { s = 'No connection. Trying again...'; c = 'busy'; }
+  else if (ended) s = 'The drive has ended.';
+  else if (ageMs < 20000) { s = 'Live now'; c = 'on'; }
+  else if (everLive && ageMs !== Infinity) { s = `Waiting for signal. Last seen ${ago(ageMs)} ago.`; c = 'busy'; }
+  else s = 'Not driving right now. This page starts by itself.';
+  txt('stTxt', s); $('dot').className = c; document.body.classList.toggle('stale', c !== 'on');
+  txt('mapTxt', c === 'on' ? 'The car is here' : 'Last known place');
+}
+function play(a) { if (a[0] <= lastT) return; lastT = a[0]; hist.push(a); }
+function playG(p) { if (p[0] <= lastG) return; lastG = p[0]; trail.push(p); if (trail.length > 7200) trail.shift(); }
+function trim() { if (hist.length > 11700) hist.splice(0, hist.length - 10800); }   // an hour, so a long jam still shows the drive before it
+async function poll() {
+  if (document.visibilityState === 'visible') {
+    const ac = new AbortController(), to = setTimeout(() => ac.abort(), 12000);
+    try {
+      const j = await (await fetch(`${FEED}&sid=${sid || ''}&since=${since}`, { credentials: 'omit', cache: 'no-store', signal: ac.signal })).json();
+      fails = 0;
+      if (j.ok && j.head) {
+        everLive = true; ageMs = j.now - j.head.r; ended = !!j.head.end;
+        if (j.head.sid !== sid) { sid = j.head.sid; since = 0; q = []; gq = []; off = null; }
+        const first = since === 0, B = j.b || [];
+        B.forEach((b, i) => {
+          const S = b.d.s.map(a => [b.d.t + a[0], ...a.slice(1)]), G = (b.d.g || []).map(p => [b.d.t + p[0], +p[1], +p[2]]).filter(p => isFinite(p[1]) && isFinite(p[2]));
+          if (first && i < B.length - 1) { S.forEach(play); G.forEach(playG); } else { q.push(...S); gq.push(...G); }
+        });
+        since = Math.max(since, j.head.n);
+        if (B.length) {
+          const d = B[B.length - 1].d;
+          if (d.y) tyres(d.y); if (d.p) peaks(d.p);
+          if (first && hist.length) { trim(); show(hist[hist.length - 1]); graphs(); }
+          mapShow(!!d.g);                                      // no g at all = the owner switched location off
+        }
+      } else ageMs = Infinity;
+    } catch (e) { fails++; } finally { clearTimeout(to); }
+    status();
+  }
+  setTimeout(poll, ageMs < 60000 && !ended ? POLL : IDLE);
+}
+setInterval(() => {
+  if (!q.length) { off = null; return; }                       // ran dry: the next packet restarts the clock
+  const now = Date.now(), end = q[q.length - 1][0];
+  if (off == null) off = now - q[0][0] + 1500;                 // 1.5 s spare so slow packets don't stutter
+  if (end - q[0][0] > 15000) { while (end - q[0][0] > 4000) play(q.shift()); off = now - q[0][0]; }   // far behind: catch up
+  let any = false; while (q.length && q[0][0] <= now - off) { play(q.shift()); any = true; }
+  let moved = false; while (gq.length && gq[0][0] <= now - off) { playG(gq.shift()); moved = true; }
+  if (any) { trim(); show(hist[hist.length - 1]); graphs(); }
+  if (moved) mapShow(true);
+}, 250);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') off = null; });
+status(); graphs(); if (FEED) { txt('stTxt', 'Looking for the car...'); poll(); }
+</script>
+</body>
+</html>
