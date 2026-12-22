@@ -1,6 +1,6 @@
 // Offline cache: after the first visit the dashboard opens with no internet.
 // Bump VERSION whenever a file changes so the head unit picks up the new copy.
-const VERSION = 'e46dash-v53';
+const VERSION = 'e46dash-v54';
 const FILES = ['./', './index.html', './live.html', './drive_state.js', './guide.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

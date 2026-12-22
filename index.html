@@ -115,6 +115,17 @@
   .legend .slide { color: #111; background: var(--warn); font-weight: 700; font-size: 10px; letter-spacing: .02em; padding: 1px 3px; border-radius: 3px; margin-left: 4px; vertical-align: 1px; }   /* SLIDE / SPIN / LOCK */
   .legend .slide.lock { background: #e5484d; color: #fff; }
   .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  /* Flags list under the g graph (owner 23 Dec): one small button, opens in place */
+  .flagrow:not([hidden]) { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+  .flagrow button { font-size: 12px; padding: 4px 8px; border-radius: 7px; color: var(--dim); }
+  .flagrow button.sel { border-color: var(--text); color: var(--text); }
+  #flagList { max-height: 210px; overflow-y: auto; margin-top: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #flagList div { color: var(--dim); font-size: 12px; padding: 6px 2px 2px; }
+  #flagList button { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; font-size: 13px; padding: 8px 6px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+  #flagList button.sel { background: var(--line); }
+  #flagList b { font-size: 10px; padding: 1px 4px; border-radius: 3px; color: #111; background: var(--warn); min-width: 40px; text-align: center; }
+  #flagList b.LOCK { color: #fff; background: #e5484d; }
+  #flagList span { margin-left: auto; color: var(--dim); }
   .ctitle { font-size: 13px; color: var(--dim); margin-top: 8px; }
   canvas { width: 100%; display: block; touch-action: pan-y; }
   #tip { position: absolute; pointer-events: none; background: #0b0d10; border: 1px solid var(--line); border-radius: 8px;
@@ -226,6 +237,8 @@
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Accel<b id="rdG"></b></span><span><i style="background:#c58af9"></i>Lateral<b id="rdLat"></b></span></div>
   <canvas id="cG" data-h="130"></canvas>
+  <div class="flagrow"><button id="flagBtn" aria-expanded="false">Flags ▾</button><span id="flagChips" class="flagrow" style="margin:0" hidden></span></div>
+  <div id="flagBox" hidden><div id="flagList"></div><div class="ctitle" id="flagNote"></div></div>
   <div class="logbar acts" style="margin-top:8px"><button id="csv">Save</button><button id="logShare" hidden>Share</button><button id="logCopy">Copy</button><button id="logDrive">Drive</button><button id="clearLog">Clear</button></div>
   <div class="ctitle" id="logMsg"></div>
   <textarea id="logText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
@@ -250,7 +263,7 @@
   <div class="ctitle" id="tplMsg"></div>
   <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
-<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v53 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
+<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v54 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
 
 <script src="drive_state.js"></script>
 <script>
@@ -953,9 +966,21 @@ function latCalib() {
 // slide (wheel speeds only; no steering angle / gyro on this car, so no true understeer or lift-off oversteer):
 //   'SLIDE' = rears > fronts by SLIP_PWR while turning (|g| > 0.15) off the brake = power oversteer
 //   'SPIN'      = the same, going straight = wheelspin
-//   'LOCK'      = braking and one wheel SLIP_LOCK slower than the fastest = lock-up
+//   'LOCK'      = braking and a wheel (or a whole axle) SLIP_LOCK slower than the turn explains = lock-up.
+//                 Until v53 it was "slower than the fastest wheel": in the owner's log (11-20 Dec) all 11 hits were just tight
+//                 corners at 10-17 km/h, where the inside wheels really do turn that much slower.
 // Needs 2 rows in a row (~0.7 s) so a single bad frame never flags.
-const SLIP_PWR = 0.03, SLIP_LOCK = 0.12;
+const SLIP_PWR = 0.03, SLIP_LOCK = 0.12, WHEELBASE = 2.725;
+// Rolling freely in a turn, the left-right difference is the same on both axles, and front^2 = rear^2 + (yaw x wheelbase)^2.
+// Returns null, or the wheel / axle that is too slow ('' = not known which).
+function lockOf(v) {
+  const F = (v[0] + v[1]) / 2, R = (v[2] + v[3]) / 2, lim = Math.max(...v) * SLIP_LOCK;
+  const d = (v[0] - v[1]) - (v[2] - v[3]);               // < 0: FL or RR too slow, > 0: FR or RL
+  const same = Math.abs(F - R) < 0.13;                    // rows filled in from the board have no real rear average
+  if (Math.abs(d) > lim) return same ? '' : F < R ? (d < 0 ? 'FL' : 'FR') : (d < 0 ? 'RR' : 'RL');
+  const yl = (v[1] - v[0] + v[3] - v[2]) / 2 / TRACK_F * WHEELBASE, Fx = Math.hypot(R, yl);
+  return F < R - lim ? 'front' : F > Fx + lim ? 'rear' : null;
+}
 const SLIDE_C = { 'SLIDE': '#ffb020', 'SPIN': '#ffb020', 'LOCK': '#e5484d' };   // band colour on the g graph (+ name, not colour alone)
 function lateralOf(rows) {
   const out = new Map(), cal = latCalib(); if (!cal.k || !cal.ok) return out;
@@ -972,16 +997,16 @@ function lateralOf(rows) {
     const corr = 1 + C_LOAD * (32 / pAvg) * ms * ms / (9.81 * TRACK_F);
     const yaw = (r[7] === 1 ? (yf + yr) / 2 : yf) * LAT_SIGN / corr;
     const g0 = ms * yaw / 9.81, spin = r[7] !== 1 && (v[2] + v[3]) > (v[0] + v[1]) * (1 + SLIP_PWR);
-    const vmax = Math.max(...v), lock = r[7] === 1 && vm > 10 && Math.min(...v) < vmax * (1 - SLIP_LOCK);
-    raw.set(r, { g: g0, R: Math.abs(yaw) > 0.002 ? ms / Math.abs(yaw) : null, spin,
-                 s: lock ? 'LOCK' : spin ? (Math.abs(g0) > 0.15 ? 'SLIDE' : 'SPIN') : null });
+    const lock = r[7] === 1 && vm > 10 ? lockOf(v) : null;
+    raw.set(r, { g: g0, R: Math.abs(yaw) > 0.002 ? ms / Math.abs(yaw) : null, spin, at: lock || '',
+                 s: lock != null ? 'LOCK' : spin ? (Math.abs(g0) > 0.15 ? 'SLIDE' : 'SPIN') : null });
   }
   for (let i = 0; i < rows.length; i++) {               // median of 3 kills single bad frames; cap at road-car grip
     const a = raw.get(rows[i]); if (!a) continue;
     const nb = [rows[i - 1], rows[i], rows[i + 1]].map(r => r && raw.get(r)).filter(x => x).map(x => x.g).sort((p, q) => p - q);
     const g = Math.max(-1.5, Math.min(1.5, nb.length === 3 ? nb[1] : a.g));
     const nbS = [rows[i - 1], rows[i + 1]].some(r => r && raw.get(r) && raw.get(r).s);
-    out.set(rows[i], { g: Math.round(g * 100) / 100, R: a.R, spin: a.spin, slide: a.s && nbS ? a.s : null });
+    out.set(rows[i], { g: Math.round(g * 100) / 100, R: a.R, spin: a.spin, slide: a.s && nbS ? a.s : null, at: a.at });
   }
   return out;
 }
@@ -1287,6 +1312,54 @@ for (const id of ['cTemp', 'cLoad', 'cTyre', 'cG']) $(id).addEventListener('whee
   e.preventDefault();
   panTo(Math.max(cFirst() + logWin, curEnd() + d / 400 * logWin));   // ~400 px of scroll = one window
 }, { passive: false });
+// ---- Flags list (owner 23 Dec): every LOCK / SLIDE / SPIN in the recorded log, tap one = graphs jump there ----
+// None of the three is a recorded signal: all are worked out from the wheel speeds + brake pedal (lateralOf).
+let flagEv = [], flagSel = 'ALL', flagCur = null;
+function flagFind() {
+  const lat = lateralOf(log), ev = [], last = {};
+  log.forEach((r, i) => {
+    const x = lat.get(r); if (!x || !x.slide) return;
+    let e = last[x.slide];
+    if (!e || r[0] - e.t1 > 2) { e = last[x.slide] = { s: x.slide, t0: r[0], kmh: 0, at: x.at, row: r, gear: r[5], est: r[8] }; ev.push(e); }   // < 2 s apart = the same moment
+    e.t1 = r[0]; e.kmh = Math.max(e.kmh, r[6] || 0); if (!e.at) e.at = x.at;
+  });
+  flagEv = ev.reverse();                                               // newest first
+}
+function flagShow() {
+  const n = s => flagEv.filter(e => s === 'ALL' || e.s === s).length;
+  $('flagChips').innerHTML = ['ALL', 'LOCK', 'SLIDE', 'SPIN'].map(s => `<button data-f="${s}" class="${s === flagSel ? 'sel' : ''}">${s[0] + s.slice(1).toLowerCase()} ${n(s)}</button>`).join('');
+  let day = '', h = '';
+  flagEv.forEach((e, i) => {
+    if (flagSel !== 'ALL' && e.s !== flagSel) return;
+    const d = new Date(e.t0 * 1000), ds = d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+    if (ds !== day) { h += `<div>${ds}</div>`; day = ds; }
+    h += `<button data-i="${i}" class="${e.row === flagCur ? 'sel' : ''}"><b class="${e.s}">${e.s}</b>${e.est ? '≈' : ''}${d.toTimeString().slice(0, 8)}${e.at ? ' ' + e.at : ''}` +
+         `<span>${Math.round(e.kmh)} km/h${e.gear != null && e.gear < 8 ? ' · gear ' + gearTxt(e.gear) : ''} · ${(e.t1 - e.t0 + 1 / LOG_HZ).toFixed(1)} s</span></button>`;
+  });
+  const cal = latCal || {};
+  $('flagList').innerHTML = h || `<div>${!cal.k ? 'Not enough driving recorded yet to work these out.' : !cal.ok ? 'The wheel speeds do not match the road speed, so flags are off.' : 'None in the recorded log.'}</div>`;
+  $('flagNote').textContent = 'Worked out from the wheel speeds. Parts filled in from the board can only show lock.';
+}
+$('flagBtn').onclick = () => {
+  const open = $('flagBox').hidden;
+  $('flagBox').hidden = $('flagChips').hidden = !open;
+  $('flagBtn').textContent = open ? 'Flags ▴' : 'Flags ▾'; $('flagBtn').setAttribute('aria-expanded', open);
+  if (open) { flagFind(); flagShow(); }
+};
+$('flagChips').onclick = e => { const b = e.target.closest('button'); if (b) { flagSel = b.dataset.f; flagFind(); flagShow(); } };
+$('flagList').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const f = flagEv[+b.dataset.i], i = log.indexOf(f.row);
+  if (i < 0) { flagFind(); flagShow(); return; }                         // log was cleared or trimmed since
+  flagCur = f.row;
+  if (!logWin || logWin > 300) document.querySelector('[data-win="60"]').click();
+  const t = cTimes()[i], c = $('cG');
+  panTo(Math.max(cFirst() + logWin, Math.min(cLast() - 0.01, t + logWin / 2)));     // just short of the end = stays put while recording
+  const v = view();
+  hoverX = PAD.l + (t - v.t0) / Math.max(1, v.t1 - v.t0) * (c.clientWidth - PAD.l - PAD.r);
+  drawLog();
+  document.querySelectorAll('#flagList button').forEach(x => x.classList.toggle('sel', x === b));
+};
 function logCsvText() {
   // wheel columns: raw 0x1F0 hex + each wheel's u16 (little-endian, bytes 0-1 FL?, 2-3 FR?, 4-5 RL?, 6-7 RR?) - decode not verified yet
   const w16 = (h, i) => h ? parseInt(h.slice(i * 4 + 2, i * 4 + 4) + h.slice(i * 4, i * 4 + 2), 16) : '';
