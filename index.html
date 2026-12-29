@@ -10,12 +10,14 @@
 <style>
   :root {
     --bg: #0b0d10; --panel: #15181d; --line: #262b33; --text: #e8ecf1; --dim: #7d8794;
-    --ok: #3ccf7a; --cold: #4aa8ff; --warn: #ffb020; --hot: #ff4040; --accent: #ff7a1a;
+    --ok: #3ccf7a; --cold: #4aa8ff; --warn: #ffb020; --hot: #ff4040; --accent: #ff7a1a; --vh: 1vh;
   }
+  @supports (height: 1svh) { :root { --vh: 1svh; } }   /* the height left while the browser bar shows */
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; }
   body { display: flex; flex-direction: column; padding: 10px; gap: 10px; }
+  body > * { flex: none; }   /* rows keep their own height, the page scrolls (28 Dec: PEAKS sat on top of the speed box in landscape) */
   header { display: flex; align-items: center; gap: 10px; }
   .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--hot); flex: none; }
   .dot.on { background: var(--ok); } .dot.busy { background: var(--warn); }
@@ -71,20 +73,32 @@
   #ex.open { background: var(--accent); color: #111; } #ex.closed { background: #2b3a4d; }
   #msg { color: var(--warn); font-size: 15px; }
   h2 { margin: 4px 2px 0; font-size: 14px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
-  .tyres { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; position: relative; }
-  .tyre { background: var(--panel); border-radius: 14px; padding: 10px 12px; border: 2px solid transparent; }
-  .tyre .psi { font-size: clamp(30px, 8vw, 46px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
-  .tyre .psi small { font-size: 16px; color: var(--dim); font-weight: 500; margin-left: 3px; }
-  .tyre .row { display: flex; justify-content: space-between; color: var(--dim); font-size: 14px; }
-  .tyre.alarm { border-color: var(--hot); } .tyre.alarm .psi { color: var(--hot); }
+  /* Tires = the car from above, psi + temp next to each wheel (owner 28 Dec, like the cluster's check-control car) */
+  .tyres { background: var(--panel); border-radius: 14px; padding: 12px 8px; display: grid; align-content: center;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 4px; }
+  .car { grid-column: 2; grid-row: 1 / 3; height: 240px; width: 115px; } .car svg { display: block; width: 100%; height: 100%; }
+  .tyre { padding: 4px 8px; border-radius: 10px; min-width: 0; white-space: nowrap; line-height: 1.25; }
+  #ty0, #ty2 { grid-column: 1; text-align: right; } #ty1, #ty3 { grid-column: 3; }
+  #ty0, #ty1 { grid-row: 1; align-self: start; } #ty2, #ty3 { grid-row: 2; align-self: center; }
+  .tyre .hd { color: var(--dim); font-size: 13px; min-height: 18px; }
+  .tyre .psi { font-size: clamp(28px, 9vw, 42px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .tyre .psi small { font-size: 14px; color: var(--dim); font-weight: 500; margin-left: 3px; }
+  .tyre .psi.okc { color: var(--text); } .tyre .psi.warnc { color: var(--warn); } .tyre .psi.hotc, .tyre.alarm .psi { color: var(--hot); }
   .tyre.stale .psi { color: var(--dim); }
-  .tyre.warnb { border-color: var(--warn); }
-  .tyre .tyA { font-size: 11px; font-weight: 700; padding: 1px 5px; border-radius: 5px; letter-spacing: .03em; }
+  .tyre .tc { color: var(--dim); font-size: 16px; font-weight: 600; } .tyre .tc.none { font-size: 13px; font-weight: 400; }
+  .tyre .tc.cold { color: var(--cold); } .tyre .tc.okc { color: var(--ok); } .tyre .tc.warnc { color: var(--warn); } .tyre .tc.hotc { color: var(--hot); }
+  .tyre .ag { color: var(--dim); font-size: 12px; min-height: 15px; }
+  .tyre.alarm { background: rgba(255,64,64,.16); } .tyre.warnb { background: rgba(255,176,32,.13); }
+  .tyre .tyA { font-size: 11px; font-weight: 700; padding: 1px 5px; border-radius: 5px; letter-spacing: .03em; margin: 0 4px; }
   .tyre .tyA:empty { display: none; }
   .tyre .tyA.r { background: var(--hot); color: #fff; } .tyre .tyA.a { background: var(--warn); color: #111; }
-  .tyre.punct { animation: tyFlash 1s steps(2) infinite; }
-  @keyframes tyFlash { 50% { border-color: transparent; } }
-  .tyre .row .cold { color: var(--cold); } .tyre .row .okc { color: var(--ok); } .tyre .row .warnc { color: var(--warn); } .tyre .row .hotc { color: var(--hot); font-weight: 700; }
+  .tyre.punct, .wh.punct { animation: tyFlash 1s steps(2) infinite; }
+  @keyframes tyFlash { 50% { opacity: .35; } }
+  .car .body { fill: #ee6410; } .car .glass { fill: #1a1310; } .car .crease { fill: none; stroke: #1a1310; stroke-width: 1.6; stroke-linecap: round; }   /* flat backlit orange, like the cluster icon */
+  .wh { fill: #15181d; stroke: #7d8794; stroke-width: 1.5; stroke-dasharray: 3 2.5; }                  /* not heard yet: hollow, dashed */
+  .wh.old { fill: #4a535f; stroke: none; }                                                             /* last value is old: gray */
+  .wh.okc { fill: var(--ok); stroke: none; }
+  .wh.warnc, .wh.hotc { stroke: #fff; stroke-width: 2; stroke-dasharray: none; } .wh.warnc { fill: #ffd21f; } .wh.hotc { fill: #ff2020; }   /* white rim: stands out from the orange body */
   .peaks { background: var(--panel); border-radius: 14px; padding: 8px 12px; }
   .peaks table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .peaks th { color: var(--dim); font-weight: 500; font-size: 13px; text-align: right; padding: 4px 0; }
@@ -114,6 +128,12 @@
   .legend .brk { color: #e5484d; font-weight: 700; }
   .legend .slide { color: #111; background: var(--warn); font-weight: 700; font-size: 10px; letter-spacing: .02em; padding: 1px 3px; border-radius: 3px; margin-left: 4px; vertical-align: 1px; }   /* SLIDE / SPIN / LOCK */
   .legend .slide.lock { background: #e5484d; color: #fff; }
+  /* tire legend: placed like the car, one color per tire, rears dashed (owner 28 Dec) */
+  .tyleg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 6px; }
+  .tyleg div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 0; }
+  .tyleg span { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); white-space: nowrap; }
+  .tyleg svg { width: 28px; height: 6px; flex: none; }
+  .tyleg b { display: block; font-size: 22px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
   .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
   /* Flags list under the g graph (owner 23 Dec): one small button, opens in place */
   .flagrow:not([hidden]) { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
@@ -138,27 +158,51 @@
 
   /* Phone (portrait): wrappers are invisible, everything stacks. */
   .top, .main, .side { display: contents; }
-  /* Head unit (Kapud 1024x600, landscape): engine on the left, tyres on the right, all on one screen;
-     peaks + log below (scroll). */
+  /* Landscape: engine on the left, car view on the right, all on one screen; peaks + log below (scroll).
+     Head unit (Kapud 1024x600) = this block; iPhone in Bluefy (~734x313 visible) and the head unit scaled 1.5x = this + the next. */
   @media (orientation: landscape) and (min-width: 600px) and (max-height: 820px) {
-    .top { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; min-height: calc(100vh - 74px); }
+    .top { display: grid; grid-template-columns: 11fr 9fr; gap: 10px; min-height: calc(100 * var(--vh) - 74px); }
     .main, .side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .main .grid { grid-template-columns: repeat(2, 1fr); flex: 1; }
     .side .tyres { flex: 1; }
     .side h2 { margin-top: 0; }
-    .tyre { display: flex; flex-direction: column; justify-content: center; }
-    #rpm { font-size: clamp(36px, 19vh, 120px); }
-    .val { font-size: clamp(24px, 10vh, 60px); }
-    .tyre .psi { font-size: clamp(24px, 10vh, 56px); }
+    #rpm { font-size: clamp(36px, 19 * var(--vh), 120px); }
+    .val { font-size: clamp(24px, 10 * var(--vh), 60px); }
     .tile { min-height: 0; padding: 6px 12px; }
-    .tyre { padding: 6px 12px; }
-    .bar { height: clamp(18px, 6vh, 34px); margin-top: 8px; }
+    #gear { font-size: clamp(32px, 12 * var(--vh), 72px); }
+    .barcol { display: flex; flex-direction: column; } .barcol .bar { flex: 1; min-height: 18px; }   /* bar fills the row beside the gear: no gap under it */
+    .car { height: 336px; width: 161px; }
+    .tyre .psi { font-size: 42px; } .tyre .tc { font-size: 20px; } .tyre .ag { font-size: 14px; min-height: 18px; } .tyre .hd { font-size: 15px; }
+    #ty0, #ty1 { padding-top: 14px; }
+    .tyleg div { display: flex; align-items: center; justify-content: space-between; }
   }
-  @media (orientation: landscape) and (min-width: 600px) and (max-height: 420px) {   /* HU scaled 1.5x */
-    body { padding: 6px; gap: 6px; } .top, .main, .side, .grid, .tyres { gap: 6px; }
+  @media (orientation: landscape) and (min-width: 600px) and (max-height: 560px) {   /* head unit with browser bars */
+    .car { height: 250px; width: 120px; } .tyre .psi { font-size: 38px; } #ty0, #ty1 { padding-top: 4px; }
+  }
+  @media (orientation: landscape) and (min-width: 600px) and (max-height: 420px) {
+    body { padding: 6px; gap: 6px; } .top, .main, .side, .grid { gap: 6px; }
     .main .sub, .side h2, .ticks { display: none; }
     button { padding: 6px 12px; font-size: 14px; }
-    .top { min-height: calc(100vh - 54px); }
+    .top { min-height: calc(100 * var(--vh) - 54px); }
+    .rpmbox { padding: 6px 12px 10px; } .barrow { margin-top: 4px; } #gear { font-size: clamp(30px, 13 * var(--vh), 50px); }
+    #rpm { font-size: clamp(36px, 17 * var(--vh), 70px); }
+    .label { font-size: 12px; } .tile { padding: 4px 12px; } .val { font-size: clamp(22px, 9.5 * var(--vh), 38px); } .val small { font-size: 15px; }
+    .thrbar { height: 5px; margin-top: 3px; }
+    .tyres { padding: 6px; column-gap: 0; }
+    .car { height: 226px; width: 108px; }
+    .tyre { padding: 3px 7px; } .tyre .psi { font-size: 30px; } .tyre .psi small { font-size: 12px; margin-left: 2px; }
+    .tyre .hd { font-size: 12px; min-height: 16px; } .tyre .tc { font-size: 15px; } .tyre .ag { font-size: 11px; min-height: 14px; }
+    .tyre .tyA { font-size: 10px; margin: 0 2px; }
+  }
+  @media (orientation: landscape) and (min-width: 600px) and (max-width: 700px) {   /* small phones; head unit scaled 1.5x */
+    .car { height: 200px; width: 96px; } .tyre .psi { font-size: 27px; } #redlineTxt { font-size: 14px; }
+  }
+  /* Phone upright: numbers + the whole car above Bluefy's bar (iPhone 15 Pro: 393x639 visible) */
+  @media (orientation: portrait) and (max-width: 480px) {
+    body { padding: 8px 10px; gap: 8px; } .grid { gap: 8px; }
+    .rpmbox { padding: 8px 14px 10px; } #rpm { font-size: clamp(52px, 15vw, 64px); } .barrow { margin-top: 6px; }
+    .tile { min-height: 72px; padding: 6px 12px; } .val { font-size: 32px; } .label { font-size: 13px; } .sub { font-size: 13px; line-height: 1.2; }
+    .tyres { padding: 8px; } .car { height: 204px; width: 98px; }
   }
 </style>
 </head>
@@ -193,7 +237,7 @@
   <div class="tile"><div class="label">Throttle</div><div class="val" id="thr">--<small>%</small></div><div class="thrbar"><div id="thrFill"></div></div></div>
 </section>
 </div><div class="side">
-<h2>Tyres (psi)</h2>
+<h2>Tires</h2>
 <section class="tyres" id="tyres"></section>
 </div></div>
 
@@ -220,7 +264,7 @@
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#e8742a"></i>Oil<b id="rdOil"></b></span><span><i style="background:#3b8fe0"></i>Coolant<b id="rdCool"></b></span></div>
   <canvas id="cTemp" data-h="170"></canvas>
-  <div class="ctitle">Load = throttle × rpm. Dashed = gear change, red = brake. Drag temps or tyres to scroll; touch load or g to read values.</div>
+  <div class="ctitle">Load = throttle × rpm. Dashed = gear change, red = brake. Drag temps or tires to scroll; touch load or g to read values.</div>
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Load<b id="rdLoad"></b></span><span class="rdr" id="rdRpm"></span></div>
   <canvas id="cLoad" data-h="120"></canvas>
@@ -230,10 +274,11 @@
     <button id="panR" aria-label="Forward in time">▶</button>
     <button id="panLive" class="sel">Live</button>
   </div>
-  <div class="ctitle" style="margin-top:12px">Tyres (psi): blue left, orange right; solid front, dashed rear. Below: accel (+) / braking (−) g, and lateral g (L / R turn) from the wheel speeds.</div>
+  <div class="ctitle" style="margin-top:12px">Tire pressure, psi</div>
   <div class="legend stat"><span class="rdS"></span></div>
-  <div class="legend"><span><i style="background:#338ced"></i><span id="rdL">Left</span></span><span><i style="background:#e76624"></i><span id="rdR">Right</span></span></div>
+  <div class="tyleg" id="tyLeg"></div>
   <canvas id="cTyre" data-h="140"></canvas>
+  <div class="ctitle" style="margin-top:12px">Accel (+) / braking (−) g, and lateral g (L / R turn) from the wheel speeds.</div>
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Accel<b id="rdG"></b></span><span><i style="background:#c58af9"></i>Lateral<b id="rdLat"></b></span></div>
   <canvas id="cG" data-h="130"></canvas>
@@ -256,14 +301,14 @@
 
 <h2>TPMS receiver log</h2>
 <section class="logbox" id="tplBox">
-  <div class="ctitle">Every tyre packet the board heard (saved on the board, kept through ignition off). Connect, tap Download, then Share, Copy or send it to Drive.</div>
+  <div class="ctitle">Every tire packet the board heard (saved on the board, kept through ignition off). Connect, tap Download, then Share, Copy or send it to Drive.</div>
   <div class="logbar acts" style="margin-top:8px">
     <button id="tplGet">Download</button><button id="tplShare" hidden>Share</button><button id="tplCopy" hidden>Copy</button><button id="tplDrive" hidden>Drive</button>
   </div>
   <div class="ctitle" id="tplMsg"></div>
   <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
-<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v54 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
+<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v55 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
 
 <script src="drive_state.js"></script>
 <script>
@@ -284,14 +329,25 @@ const TYC_BAND  = [35, 65, 80];    // tyre AIR temp: < 35 blue (cold, ~ambient h
 const bandCls = (v, b) => v < b[0] ? 'cold' : v < b[1] ? 'okc' : v < b[2] ? 'warnc' : 'hotc';
 const psiCls = p => p < PSI_RED_LO || p >= PSI_RED_HI ? 'hotc' : p < PSI_YEL_LO || p >= PSI_YEL_HI ? 'warnc' : 'okc';
 const LOW_PSI = PSI_RED_LO;      // sensor alarm / critical low = red outline
+const BATT_LOW = 20;             // sensor battery shows only at or under this %
 const STALE_S = 600;             // grey when a sensor hasn't been heard for 10 min
 const TYRES = ['FL', 'FR', 'RL', 'RR'];   // shown labels; internally PF DF PR DR (same order)
 const $ = id => document.getElementById(id);
 let device = null, demoTimer = null, wakeLock = null, wantConnected = false, cmdChr = null;
 
+// Car from above, nose up: flat orange with dark glass, in the style of the E46 cluster's car icon (owner 29 Dec). Half the lines + the same mirrored.
+// Wheels wh0-3 sit just outside the body and carry the tire state color.
+const CAR_HALF = `<path class="glass" d="M22.500 85C21 100 20.800 160 23 182C26.500 177 29.500 169 30 163V103C29.500 96 26.500 89 22.500 85Z"/>
+  <path class="crease" d="M46.500 12.500Q35 33 29 66"/><path class="crease" d="M31 212L30.500 235"/>`;
+const CAR_SVG = `<div class="car"><svg viewBox="0 0 120 250" aria-hidden="true">
+  <path class="body" d="M60 8.500C46 8.500 35 10.500 28 13.500C23 15.800 21 18.500 20 24C17.500 40 16 70 16 125C16 165 16.500 205 19.500 232C20 236 22 238 26 238.800C38 241 49 241.500 60 241.500C71 241.500 82 241 94 238.800C98 238 100 236 100.500 232C103.500 205 104 165 104 125C104 70 102.500 40 100 24C99 18.500 97 15.800 92 13.500C85 10.500 74 8.500 60 8.500Z"/>
+  ${CAR_HALF}<g transform="matrix(-1 0 0 1 120 0)">${CAR_HALF}</g>
+  <path class="glass" d="M26 72Q60 59 94 72Q91.500 89 86.500 104Q60 99.500 33.500 104Q28.500 89 26 72Z"/><path class="glass" d="M33.500 182Q60 185 86.500 182Q88.500 196 91.500 208.500Q60 217 28.500 208.500Q31.500 196 33.500 182Z"/>
+  ${[[1.5, 32], [106.5, 32], [1.5, 176], [106.5, 176]].map(([x, y], i) => `<rect class="wh" id="wh${i}" x="${x}" y="${y}" width="12" height="38" rx="4"/>`).join('')}
+</svg></div>`;
 $('tyres').innerHTML = TYRES.map((t, i) =>
-  `<div class="tyre stale" id="ty${i}"><div class="row"><b>${t}</b><span class="tyA" id="tyA${i}"></span></div>
-   <div class="psi" id="tyP${i}">--<small>psi</small></div><div class="row"><span id="tyT${i}">-- °C</span><span id="tyB${i}"></span></div></div>`).join('');
+  `<div class="tyre stale" id="ty${i}"><div class="hd">${i % 2 ? t : ''}<span class="tyA" id="tyA${i}"></span>${i % 2 ? '' : t}</div>
+   <div class="psi" id="tyP${i}">--<small>psi</small></div><div class="tc" id="tyT${i}">-- °C</div><div class="ag" id="tyB${i}"></div></div>`).join('') + CAR_SVG;
 
 let tyreNow = [null, null, null, null];   // [psi, temp] per wheel while fresh (for the log), else null
 let tyreHex = null, peakHex = null;       // last raw packets, passed on to the friends' view
@@ -307,14 +363,15 @@ function renderTyres(dv) {
     $('tyP' + i).innerHTML = (never ? '--' : psi.toFixed(1)) + '<small>psi</small>';
     $('tyP' + i).className = 'psi ' + (never || stale ? '' : psiCls(psi));
     $('tyT' + i).textContent = never ? 'not heard yet' : temp + ' °C';
-    $('tyT' + i).className = never || stale ? '' : bandCls(temp, TYC_BAND);
-    $('tyB' + i).textContent = never ? '' : (age === 254 ? '> 4 min ago' : age > 30 ? age + ' s ago' : batt <= 100 ? 'batt ' + batt + '%' : 'now');
+    $('tyT' + i).className = 'tc ' + (never ? 'none' : stale ? '' : bandCls(temp, TYC_BAND));
+    $('tyB' + i).textContent = never ? '' : (age === 254 ? '> 4 min ago' : age > 30 ? age + ' s ago' : batt <= BATT_LOW ? 'battery ' + batt + '%' : '');   // quiet when fresh; battery only when low
     // board tyre alerts (firmware 18 Dec, bytes 20-23): b0 hot >= 40, b1 low vs others, b2 < 26 psi, b3 puncture
     const al = dv.byteLength >= 24 && !stale ? dv.getUint8(20 + i) : 0;
     const [aTxt, aCls] = al & 8 ? ['PUNCTURE', 'r'] : al & 4 ? ['VERY LOW', 'r'] : al & 2 ? ['LOW', 'a'] : al & 1 ? ['HOT', 'a'] : ['', ''];
     $('tyA' + i).textContent = aTxt; $('tyA' + i).className = 'tyA ' + aCls;
     const red = !never && (alarm || psi < LOW_PSI || (al & 12));
     $('ty' + i).className = 'tyre' + (stale ? ' stale' : '') + (red ? ' alarm' : al & 3 ? ' warnb' : '') + (al & 8 ? ' punct' : '');
+    $('wh' + i).setAttribute('class', 'wh ' + (never ? '' : red ? 'hotc' : stale ? 'old' : al & 3 && psiCls(psi) === 'okc' ? 'warnc' : psiCls(psi)) + (al & 8 ? ' punct' : ''));
   }
 }
 
@@ -572,7 +629,7 @@ function tplFinish() {
   tplCsv = lines.join('\n');
   tplName = 'tpms_log_' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv';
   const holes = miss != null ? ' (some records could not be read)' : '';
-  tplMsg(`Got ${n} records (${frames} tyre frames)${holes}. Tap Share, Copy or Drive.`);
+  tplMsg(`Got ${n} records (${frames} tire frames)${holes}. Tap Share, Copy or Drive.`);
   $('tplCopy').hidden = $('tplDrive').hidden = false;
   if (driveCfg()) driveSend('tpms', tplCsv, tplMsg);                  // auto-send after every pull once Drive is set up
   $('tplShare').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.csv', { type: 'text/csv' })] }));   // hidden where file sharing isn't offered
@@ -915,7 +972,8 @@ function setupCanvas(c) {
   const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
   return { g, w, h };
 }
-const PAD = { l: 34, r: 44, t: 8, b: 18 };
+const PAD = { l: 34, r: 54, t: 8, b: 18 };   // r: room for the longest end label ("R 0.09g")
+const padR = id => id === 'cTyre' ? 10 : PAD.r;   // tire chart has no end labels: full width. hoverX is always in the other charts' px
 
 // Gear-change markers: one per change between KNOWN gears (the '-' / C while the clutch is in is skipped).
 function gearMarks(rows, rc) {
@@ -1015,7 +1073,10 @@ const gapTxt = s => s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 864
                   : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.round(s / 60)}m`;
 
 const TICK_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
-const TYRE_L = '#338ced', TYRE_R = '#e76624', G_C = '#9aa3ad';   // validated on #15181d (blue/orange pair, CVD-safe); axle = dash
+const G_C = '#9aa3ad';
+const TYRE_C = ['#378ADD', '#D85A30', '#1D9E75', '#EF9F27'], TYRE_DASH = [null, null, [5, 4], [5, 4]];   // FL FR RL RR: own color each, rears dashed (owner 28 Dec)
+$('tyLeg').innerHTML = ['Front left', 'Front right', 'Rear left', 'Rear right'].map((n, i) =>
+  `<div><span><svg viewBox="0 0 28 6" aria-hidden="true"><line x1="0" y1="3" x2="28" y2="3" stroke="${TYRE_C[i]}" stroke-width="4"${i > 1 ? ' stroke-dasharray="7 3.5"' : ''}/></svg>${n}</span><b id="rdT${i}">--</b></div>`).join('');
 let gAcc = new Map();
 $('stKey').innerHTML = STATE_KEY;
 // Longitudinal g from road speed: speed change over ~1 s (3 rows), only inside one unbroken stretch.
@@ -1040,11 +1101,11 @@ function accelOf(rows) {
 function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, emptyMsg, zones) {
   const rows = v.rows;
   const { g, w, h } = setupCanvas(c);
-  const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
+  const pr = padR(c.id), pw = w - PAD.l - pr, ph = h - PAD.t - PAD.b;
   g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
   for (let v = yMin < 0 ? Math.ceil(yMin / yStep) * yStep : yMin; v <= yMax; v += yStep) {   // recessive grid (from 0 if the axis dips below)
     const y = PAD.t + ph - (v - yMin) / (yMax - yMin) * ph;
-    g.strokeStyle = v === 0 && yMin < 0 ? '#3a414c' : '#262b33'; g.lineWidth = 1; g.beginPath(); g.moveTo(PAD.l, y); g.lineTo(w - PAD.r, y); g.stroke();
+    g.strokeStyle = v === 0 && yMin < 0 ? '#3a414c' : '#262b33'; g.lineWidth = 1; g.beginPath(); g.moveTo(PAD.l, y); g.lineTo(w - pr, y); g.stroke();
     g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText(v + unit, PAD.l - 5, y);
   }
   if (brake) {                                                       // brake lane label below 0
@@ -1185,7 +1246,7 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
   }
   drawBands(g, v.bands, X, PAD.l, PAD.t, ph, '#15181d');
   if (hoverX != null) {                                              // crosshair
-    const x = Math.max(PAD.l, Math.min(w - PAD.r, hoverX));
+    const x = PAD.l + (Math.max(PAD.l, Math.min(w - PAD.r, hoverX)) - PAD.l) * pw / (w - PAD.l - PAD.r);
     g.strokeStyle = '#7d8794'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
   }
   return { X, t0, span, pw };
@@ -1206,15 +1267,14 @@ function drawLog() {
   const geo = drawChart($('cTemp'), v, [
     { color: OIL_C, label: true, get: r => r[1] }, { color: COOL_C, label: true, get: r => r[2] }], 20, 140, 30, '°');
   drawChart($('cLoad'), v, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], BRAKE_DEPTH, 100, 50, '%', true, gearMarks(rows, v.rc), true);
-  // tyre chart: left = blue, right = orange; front solid, rear dashed; end label names the wheel
+  // tire chart: one color per tire, rears dashed; the values are in the legend boxes (no end labels: they were cut off)
   let lo = Infinity, hi = -Infinity;
   for (const r of rows) if (r[10]) for (const p of r[10]) if (p != null) { lo = Math.min(lo, p); hi = Math.max(hi, p); }
   if (lo === Infinity) { lo = 28; hi = 36; }
   const pStep = hi - lo > 12 ? 5 : 2;
   const pMin = Math.floor((lo - 1) / pStep) * pStep, pMax = Math.max(pMin + 2 * pStep, Math.ceil((hi + 1) / pStep) * pStep);
   drawChart($('cTyre'), v, TYRES.map((t, i) => ({
-    color: i % 2 ? TYRE_R : TYRE_L, dash: i < 2 ? null : [5, 4], label: true,
-    fmt: p => t + ' ' + p.toFixed(1), get: r => r[10] ? r[10][i] : null })), pMin, pMax, pStep, '', false, null, false, 'Tyres show once the sensors are heard');
+    color: TYRE_C[i], dash: TYRE_DASH[i], get: r => r[10] ? r[10][i] : null })), pMin, pMax, pStep, '', false, null, false, 'Tires show once the sensors are heard');
   gAcc = accelOf(v.all);
   gLat = lateralOf(v.all);
   drawChart($('cG'), v, [{ color: G_C, label: true, fmt: a => (a >= 0 ? '+' : '') + a.toFixed(2) + 'g', get: r => gAcc.get(r) },
@@ -1233,7 +1293,7 @@ function drawLog() {
     }
     best = v.all[bi];
   }
-  if (!best) { for (const id of ['rdOil', 'rdCool', 'rdLoad', 'rdRpm', 'rdG', 'rdLat']) rd(id, ''); rdS(''); rd('rdL', 'Left'); rd('rdR', 'Right'); return; }
+  if (!best) { for (const id of ['rdOil', 'rdCool', 'rdLoad', 'rdRpm', 'rdG', 'rdLat']) rd(id, ''); rdS(''); for (let i = 0; i < 4; i++) rd('rdT' + i, '--'); return; }
   const f1 = x => x == null ? '--' : (+x).toFixed(1), ps = (i) => best[10] && best[10][i] != null ? best[10][i].toFixed(1) : '--';
   rd('rdOil', f1(best[1]) + '°');
   rd('rdCool', f1(best[2]) + '°');
@@ -1243,8 +1303,7 @@ function drawLog() {
       v.bands.filter(b => bi + v.i0 >= b.a && bi + v.i0 <= b.b).map(b => ` · <span style="color:${STATE_C[b.s]}">${b.s}</span>`).join(''));
   rd('rdLoad', Math.round(loadOf(best[3], best[4])) + ' %');
   rd('rdRpm', `thr ${best[4]}%`);
-  rd('rdL', `FL <b>${ps(0)}</b> &nbsp;RL <b>${ps(2)}</b>`);
-  rd('rdR', `FR <b>${ps(1)}</b> &nbsp;RR <b>${ps(3)}</b>`);
+  for (let i = 0; i < 4; i++) rd('rdT' + i, ps(i));
   const g = gAcc.get(best);
   rd('rdG', g == null ? '--' : (g >= 0 ? '+' : '') + g.toFixed(2) + ' g');
   const cal = latCal || { n: 0 }, la = gLat.get(best);
@@ -1273,7 +1332,7 @@ for (const id of ['cLoad', 'cG']) {
 }
 for (const id of ['cTemp', 'cTyre']) {
   const c = $(id);
-  const xOf = e => e.clientX - c.getBoundingClientRect().left;
+  const xOf = e => PAD.l + (e.clientX - c.getBoundingClientRect().left - PAD.l) * (c.clientWidth - PAD.l - PAD.r) / (c.clientWidth - PAD.l - padR(id));
   c.addEventListener('pointerdown', e => {
     hoverSrc = id;
     drag = { id: e.pointerId, x0: e.clientX, end0: curEnd(), moved: false };
@@ -1286,7 +1345,7 @@ for (const id of ['cTemp', 'cTyre']) {
       if (!drag.moved && Math.abs(dx) < 6) return;                   // small wobble = still a tap
       if (!logWin || !log.length) return;
       drag.moved = true; hoverX = null;
-      const secPerPx = logWin / Math.max(50, c.clientWidth - PAD.l - PAD.r);
+      const secPerPx = logWin / Math.max(50, c.clientWidth - PAD.l - padR(id));
       panTo(Math.max(cFirst() + logWin, drag.end0 - dx * secPerPx)); // drag right = back in time
     } else if (e.pointerType === 'mouse') { hoverSrc = id; hoverX = xOf(e); drawLog(); }
   });
