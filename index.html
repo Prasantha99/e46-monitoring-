@@ -128,12 +128,17 @@
   .legend .brk { color: #e5484d; font-weight: 700; }
   .legend .slide { color: #111; background: var(--warn); font-weight: 700; font-size: 10px; letter-spacing: .02em; padding: 1px 3px; border-radius: 3px; margin-left: 4px; vertical-align: 1px; }   /* SLIDE / SPIN / LOCK */
   .legend .slide.lock { background: #e5484d; color: #fff; }
-  /* tire legend: placed like the car, one color per tire, rears dashed (owner 28 Dec) */
-  .tyleg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 6px; }
-  .tyleg div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 0; }
-  .tyleg span { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); white-space: nowrap; }
-  .tyleg svg { width: 28px; height: 6px; flex: none; }
-  .tyleg b { display: block; font-size: 22px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+  /* tire graphs: one per tire, placed like the car; one line, read as psi on the left and air temp on the right (owner 31 Dec) */
+  .tygrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin: 8px 0 6px; }
+  .tygrid > div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 4px 2px 8px; min-width: 0; }
+  .tygrid .th { font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; }
+  .tygrid .th i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .tygrid .th span { float: right; font-size: 11px; padding-right: 6px; opacity: .8; }
+  .tygrid .tv { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding-right: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tygrid .tv b { font-size: 22px; font-weight: 600; line-height: 1.25; }
+  .tygrid .tv i { font-style: normal; font-size: 12px; font-weight: 400; margin-left: 2px; }
+  .tygrid .tv span { font-size: 12px; color: var(--dim); }
+  .tygrid canvas { width: 100%; display: block; }
   .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
   /* Flags list under the g graph (owner 23 Dec): one small button, opens in place */
   .flagrow:not([hidden]) { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
@@ -174,7 +179,6 @@
     .car { height: 336px; width: 161px; }
     .tyre .psi { font-size: 42px; } .tyre .tc { font-size: 20px; } .tyre .ag { font-size: 14px; min-height: 18px; } .tyre .hd { font-size: 15px; }
     #ty0, #ty1 { padding-top: 14px; }
-    .tyleg div { display: flex; align-items: center; justify-content: space-between; }
   }
   @media (orientation: landscape) and (min-width: 600px) and (max-height: 560px) {   /* head unit with browser bars */
     .car { height: 250px; width: 120px; } .tyre .psi { font-size: 38px; } #ty0, #ty1 { padding-top: 4px; }
@@ -264,7 +268,7 @@
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#e8742a"></i>Oil<b id="rdOil"></b></span><span><i style="background:#3b8fe0"></i>Coolant<b id="rdCool"></b></span></div>
   <canvas id="cTemp" data-h="170"></canvas>
-  <div class="ctitle">Load = throttle × rpm. Dashed = gear change, red = brake. Drag temps or tires to scroll; touch load or g to read values.</div>
+  <div class="ctitle">Load = throttle × rpm. Dashed = gear change, red = brake. Drag temps to scroll; touch load or g to read values. Tires: + / − = change across the graph; a dotted white line shows up where temp and psi stop matching. Top two tire graphs: drag to scroll, tap to clear the mark. Bottom two: tap or drag to pick a moment, shown on every graph.</div>
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Load<b id="rdLoad"></b></span><span class="rdr" id="rdRpm"></span></div>
   <canvas id="cLoad" data-h="120"></canvas>
@@ -274,10 +278,9 @@
     <button id="panR" aria-label="Forward in time">▶</button>
     <button id="panLive" class="sel">Live</button>
   </div>
-  <div class="ctitle" style="margin-top:12px">Tire pressure, psi</div>
+  <div class="ctitle" style="margin-top:12px">Tires: one line each, psi on the left, °C on the right</div>
   <div class="legend stat"><span class="rdS"></span></div>
-  <div class="tyleg" id="tyLeg"></div>
-  <canvas id="cTyre" data-h="140"></canvas>
+  <div class="tygrid" id="tyG"></div>
   <div class="ctitle" style="margin-top:12px">Accel (+) / braking (−) g, and lateral g (L / R turn) from the wheel speeds.</div>
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Accel<b id="rdG"></b></span><span><i style="background:#c58af9"></i>Lateral<b id="rdLat"></b></span></div>
@@ -308,7 +311,7 @@
   <div class="ctitle" id="tplMsg"></div>
   <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
-<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v55 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
+<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v56 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
 
 <script src="drive_state.js"></script>
 <script>
@@ -962,7 +965,7 @@ function syncPan(v) {
 function panTo(t) {
   if (!log.length) return;
   logEnd = t >= cLast() ? null : t;
-  hoverX = null; drawLog();
+  drawLog();
 }
 
 function setupCanvas(c) {
@@ -973,7 +976,18 @@ function setupCanvas(c) {
   return { g, w, h };
 }
 const PAD = { l: 34, r: 54, t: 8, b: 18 };   // r: room for the longest end label ("R 0.09g")
-const padR = id => id === 'cTyre' ? 10 : PAD.r;   // tire chart has no end labels: full width. hoverX is always in the other charts' px
+const TY_IDS = ['cTy0', 'cTy1', 'cTy2', 'cTy3'];      // FL FR RL RR
+const isTy = id => TY_IDS.includes(id), padL = id => isTy(id) ? 24 : PAD.l, padR = id => isTy(id) ? 28 : PAD.r;   // tire graphs: narrow, a scale on each side
+let pickT = null;                                      // clock time of the picked sample; hoverX is worked out from it on every draw
+const nearT = (rows, t) => { let lo = 0, hi = rows.length; while (lo < hi) { const m = (lo + hi) >> 1; if (rows[m][0] < t) lo = m + 1; else hi = m; } return lo && (lo === rows.length || t - rows[lo - 1][0] <= rows[lo][0] - t) ? lo - 1 : lo; };
+function pickAt(x) {                                    // x in the big charts' px
+  const v = view(); if (!v.all.length) return;
+  const pw = refW() - PAD.l - PAD.r, tt = v.t0 + (Math.max(PAD.l, Math.min(PAD.l + pw, x)) - PAD.l) / pw * Math.max(1, v.t1 - v.t0);
+  let i = lowerIdx(v.ac, tt); if (i && (i === v.ac.length || tt - v.ac[i - 1] <= v.ac[i] - tt)) i--;
+  pickT = v.all[i][0]; drawLog();
+}
+function unpick() { if (pickT != null) { pickT = null; drawLog(); } }
+const refW = () => $('cTemp').clientWidth;            // hoverX is always in the big charts' px, whichever graph it came from
 
 // Gear-change markers: one per change between KNOWN gears (the '-' / C while the clutch is in is skipped).
 function gearMarks(rows, rc) {
@@ -1074,9 +1088,11 @@ const gapTxt = s => s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 864
 
 const TICK_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
 const G_C = '#9aa3ad';
-const TYRE_C = ['#378ADD', '#D85A30', '#1D9E75', '#EF9F27'], TYRE_DASH = [null, null, [5, 4], [5, 4]];   // FL FR RL RR: own color each, rears dashed (owner 28 Dec)
-$('tyLeg').innerHTML = ['Front left', 'Front right', 'Rear left', 'Rear right'].map((n, i) =>
-  `<div><span><svg viewBox="0 0 28 6" aria-hidden="true"><line x1="0" y1="3" x2="28" y2="3" stroke="${TYRE_C[i]}" stroke-width="4"${i > 1 ? ' stroke-dasharray="7 3.5"' : ''}/></svg>${n}</span><b id="rdT${i}">--</b></div>`).join('');
+const TY_C = ['#4C9BEB', '#F0703C', '#2DBE8C', '#C08BF5'];            // FL FR RL RR: one color per tire (name, numbers, line); scales stay gray, one line reads as both psi and temp (owner 31 Dec)
+const T0 = 273.15, P0 = 14.7, TY_OFF = 1;              // warm air: (psi + 14.7) / (°C + 273.15) stays the same unless air leaves; past 1 psi off = shown apart
+$('tyG').innerHTML = ['Front left', 'Front right', 'Rear left', 'Rear right'].map((n, i) =>
+  `<div><div class="th"><i style="background:${TY_C[i]}"></i>${n}<span>${i < 2 ? '↔ scroll' : '↔ pick'}</span></div><div class="tv"><b style="color:${TY_C[i]}"><span id="rdTp${i}" style="all:unset">--</span><i>psi</i></b><b style="color:${TY_C[i]}"><span id="rdTc${i}" style="all:unset">--</span><i>°C</i></b></div>` +
+  `<div class="tv"><span id="chTp${i}">&nbsp;</span><span id="chTc${i}"></span></div><canvas id="cTy${i}" data-h="136"></canvas></div>`).join('');
 let gAcc = new Map();
 $('stKey').innerHTML = STATE_KEY;
 // Longitudinal g from road speed: speed change over ~1 s (3 rows), only inside one unbroken stretch.
@@ -1101,21 +1117,29 @@ function accelOf(rows) {
 function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, emptyMsg, zones) {
   const rows = v.rows;
   const { g, w, h } = setupCanvas(c);
-  const pr = padR(c.id), pw = w - PAD.l - pr, ph = h - PAD.t - PAD.b;
+  const small = isTy(c.id), right = series[0].k ? series[0] : null, pl = padL(c.id), pr = padR(c.id), pw = w - pl - pr, ph = h - PAD.t - PAD.b;
   g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
   for (let v = yMin < 0 ? Math.ceil(yMin / yStep) * yStep : yMin; v <= yMax; v += yStep) {   // recessive grid (from 0 if the axis dips below)
     const y = PAD.t + ph - (v - yMin) / (yMax - yMin) * ph;
-    g.strokeStyle = v === 0 && yMin < 0 ? '#3a414c' : '#262b33'; g.lineWidth = 1; g.beginPath(); g.moveTo(PAD.l, y); g.lineTo(w - pr, y); g.stroke();
-    g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText(v + unit, PAD.l - 5, y);
+    g.strokeStyle = v === 0 && yMin < 0 ? '#3a414c' : '#262b33'; g.lineWidth = 1; g.beginPath(); g.moveTo(pl, y); g.lineTo(w - pr, y); g.stroke();
+    g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText(v + unit, pl - 5, y);
+  }
+  if (right) {                                                       // temp scale: round temps, each at the psi that warm air has there
+    const at = t => PAD.t + ph - (right.k * (t + T0) - P0 - yMin) / (yMax - yMin) * ph, deg = (yMax - yMin) / right.k;
+    const st = [2, 5, 10, 20, 50].find(q => deg / q <= 6) || 100;
+    g.fillStyle = g.strokeStyle = '#7d8794'; g.textAlign = 'left'; g.lineWidth = 1;
+    for (let t = Math.ceil(((yMin + P0) / right.k - T0) / st) * st; at(t) >= PAD.t - 0.5; t += st) {
+      const y = at(t); g.beginPath(); g.moveTo(w - pr, y); g.lineTo(w - pr + 4, y); g.stroke(); g.fillText(t, w - pr + 7, y);
+    }
   }
   if (brake) {                                                       // brake lane label below 0
     const y = PAD.t + ph - (BRAKE_DEPTH * 0.6 - yMin) / (yMax - yMin) * ph;
-    g.save(); g.font = '10px system-ui, sans-serif'; g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText('brake', PAD.l - 3, y); g.restore();
+    g.save(); g.font = '10px system-ui, sans-serif'; g.fillStyle = '#7d8794'; g.textAlign = 'right'; g.fillText('brake', pl - 3, y); g.restore();
   }
   const hasData = rows.length >= 2 && (!emptyMsg || rows.some(r => series.some(s => s.get(r) != null)));
   if (!hasData && !(v.bands.length && rows.length < 2)) { g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.fillText(emptyMsg || 'Recording starts when connected (3 samples/s)', w / 2, h / 2); return null; }
   const rc = v.rc, t0 = v.t0, t1 = v.t1, span = Math.max(1, t1 - t0);   // rc = drive time of each row
-  const X = t => PAD.l + (t - t0) / span * pw, Y = v => PAD.t + ph - (Math.min(yMax, Math.max(yMin, v)) - yMin) / (yMax - yMin) * ph;
+  const X = t => pl + (t - t0) / span * pw, Y = v => PAD.t + ph - (Math.min(yMax, Math.max(yMin, v)) - yMin) / (yMax - yMin) * ph;
   if (zones) {                                                       // slide moments: translucent band (behind the lines) + name on top
     g.save(); g.font = 'bold 10px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
     let i = 0, lastLx = -1e9;
@@ -1136,7 +1160,7 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
   for (let i = 1; i <= rows.length; i++)
     if (i === rows.length || rows[i][0] - rows[i - 1][0] > GAP_MAX) { segs.push([s0, i - 1]); s0 = i; }
   // time ticks: ~5 per chart, on round clock times (10 s steps for 1 min, 1 min for 5 min, ...), per drive
-  const step = TICK_STEPS.find(s => span / s <= 6) || 7200;
+  const step = TICK_STEPS.find(s => span / s <= (small ? 2.5 : 6)) || 7200;
   const secs = step < 60;
   g.fillStyle = '#7d8794'; g.textAlign = 'center'; g.textBaseline = 'top';
   let labelEnd = -1e9;
@@ -1149,7 +1173,8 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
       g.strokeStyle = '#1c2027'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
       const s = new Date(t * 1000).toTimeString().slice(0, secs ? 8 : 5);
       const tw = g.measureText(s).width / 2;
-      if (x - tw >= 0 && x + tw <= w && x - tw >= labelEnd + 8) { g.fillText(s, x, h - PAD.b + 4); labelEnd = x + tw; }   // phone: skip overlapping labels
+      const lx = small ? Math.max(x, pl - 6 + tw) : x;                    // clear of the bottom scale number
+      if (lx - tw >= 0 && lx + tw <= w && lx - tw >= labelEnd + (small ? 4 : 8)) { g.fillText(s, lx, h - PAD.b + 4); labelEnd = lx + tw; }   // phone: skip overlapping labels
     }
   });
   // joins where a hole was cut out: thin line for short holes (app left for a moment), solid line + "gap"
@@ -1160,21 +1185,21 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
     if (v.bands.some(b => b.t0 >= rc[a - 1] && b.t1 <= rc[a])) continue;      // a band sits here, not a hole
     g.strokeStyle = big ? '#5b6470' : '#3a414c'; g.lineWidth = big ? 2 : 1;
     g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
-    if (!marks && big && x + 3 >= gapLabelEnd + 4) {
+    if (!marks && !small && big && x + 3 >= gapLabelEnd + 4) {
       g.save(); g.font = '10px system-ui, sans-serif'; g.fillStyle = '#7d8794'; g.textAlign = 'left'; g.textBaseline = 'top';
       const s = 'gap ' + gapTxt(gap); g.fillText(s, x + 3, PAD.t); gapLabelEnd = x + 3 + g.measureText(s).width; g.restore();
     }
   }
-  const usedY = [];
+  const usedY = [], v0 = v;                                        // tire graphs: the line carries on through Stopped / Traffic
   for (const s of series) {
-    g.strokeStyle = s.color; g.lineWidth = 2; g.lineJoin = 'round'; g.setLineDash(s.dash || []); g.beginPath();
+    g.strokeStyle = s.color; g.lineWidth = s.w || 2; g.lineJoin = 'round'; g.setLineDash(s.dash || []); g.beginPath();
     let pen = false, lastPt = null, lastReal = 0;
     const runs = []; let run = null;                                 // unbroken stretches (for the fill)
     rows.forEach((r, i) => {
       const v = s.get(r);
       if (v == null) { pen = false; return; }
       const x = X(rc[i]), y = Y(v);
-      if (!pen || r[0] - lastReal > GAP_MAX) { g.moveTo(x, y); run = []; runs.push(run); } else g.lineTo(x, y);   // hole = break the line
+      if (!pen || (r[0] - lastReal > GAP_MAX && !(small && v0.bands.some(b => b.t0 >= lastPt[0] && b.t1 <= rc[i])))) { g.moveTo(x, y); run = []; runs.push(run); } else g.lineTo(x, y);   // hole = break the line
       run.push([x, y]);
       pen = true; lastPt = [rc[i], v]; lastReal = r[0];
     });
@@ -1244,10 +1269,20 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
     }
     g.restore();
   }
-  drawBands(g, v.bands, X, PAD.l, PAD.t, ph, '#15181d');
+  if (small) for (const b of v.bands) {                              // tire graphs: only the strip on top, so the shading can't hide the line
+    const xa = Math.max(pl, X(b.t0)), xb = X(b.t1); if (xb < pl) continue;
+    g.fillStyle = STATE_C[b.s]; g.fillRect(xa, PAD.t - 5, Math.max(2, xb - xa), 3);
+  } else drawBands(g, v.bands, X, pl, PAD.t, ph, '#15181d');
   if (hoverX != null) {                                              // crosshair
-    const x = PAD.l + (Math.max(PAD.l, Math.min(w - PAD.r, hoverX)) - PAD.l) * pw / (w - PAD.l - PAD.r);
+    const bw = refW(), x = pl + (Math.max(PAD.l, Math.min(bw - PAD.r, hoverX)) - PAD.l) * pw / (bw - PAD.l - PAD.r);
     g.strokeStyle = '#7d8794'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, PAD.t); g.lineTo(x, PAD.t + ph); g.stroke();
+    if (small && pickT != null) {
+      const r = v.all[nearT(v.all, pickT)], p = series[0].get(r);
+      if (p != null) { g.fillStyle = series[0].color; g.strokeStyle = '#15181d'; g.lineWidth = 2; g.beginPath(); g.arc(x, Y(p), 5, 0, 7); g.fill(); g.stroke(); }
+      const s = new Date(r[0] * 1000).toTimeString().slice(0, 8), tw = g.measureText(s).width / 2 + 5, tx = Math.max(tw, Math.min(w - tw, x));
+      g.fillStyle = '#e8ecf1'; g.fillRect(tx - tw, h - PAD.b + 1, tw * 2, PAD.b - 2);
+      g.fillStyle = '#15181d'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, tx, h - PAD.b / 2 + 0.5);
+    }
   }
   return { X, t0, span, pw };
 }
@@ -1255,6 +1290,8 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
 function rdS(h) { document.querySelectorAll('.rdS').forEach(e => { if (e.innerHTML !== h) e.innerHTML = h; }); }
 function drawLog() {
   const v = view(), rows = v.rows;
+  let pi = -1; hoverX = null;                            // the picked sample, when it is in view
+  if (pickT != null && v.all.length) { const i = nearT(v.all, pickT); if (Math.abs(v.all[i][0] - pickT) < 1) { pi = i; hoverX = PAD.l + (v.ac[i] - v.t0) / Math.max(1, v.t1 - v.t0) * (refW() - PAD.l - PAD.r); } }
   syncPan(v);
   const info = $('logInfo');
   const hm = t => new Date(t * 1000).toTimeString().slice(0, 5);
@@ -1267,14 +1304,22 @@ function drawLog() {
   const geo = drawChart($('cTemp'), v, [
     { color: OIL_C, label: true, get: r => r[1] }, { color: COOL_C, label: true, get: r => r[2] }], 20, 140, 30, '°');
   drawChart($('cLoad'), v, [{ color: LOAD_C, label: true, get: r => loadOf(r[3], r[4]) }], BRAKE_DEPTH, 100, 50, '%', true, gearMarks(rows, v.rc), true);
-  // tire chart: one color per tire, rears dashed; the values are in the legend boxes (no end labels: they were cut off)
+  // tire graphs: one line per tire. It is drawn from the measured psi; the temp scale is lined up to it with this tire's own readings.
   let lo = Infinity, hi = -Infinity;
-  for (const r of rows) if (r[10]) for (const p of r[10]) if (p != null) { lo = Math.min(lo, p); hi = Math.max(hi, p); }
-  if (lo === Infinity) { lo = 28; hi = 36; }
-  const pStep = hi - lo > 12 ? 5 : 2;
-  const pMin = Math.floor((lo - 1) / pStep) * pStep, pMax = Math.max(pMin + 2 * pStep, Math.ceil((hi + 1) / pStep) * pStep);
-  drawChart($('cTyre'), v, TYRES.map((t, i) => ({
-    color: TYRE_C[i], dash: TYRE_DASH[i], get: r => r[10] ? r[10][i] : null })), pMin, pMax, pStep, '', false, null, false, 'Tires show once the sensors are heard');
+  for (const r of rows) if (r[10]) for (const x of r[10]) if (x != null) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+  if (lo === Infinity) [lo, hi] = [31, 34];
+  if (hi - lo < 2) { const m = (lo + hi) / 2; lo = m - 1; hi = m + 1; }                     // a steady tire looks steady
+  const st = [1, 2, 5, 10, 20, 50].find(q => Math.ceil((hi + 0.1) / q) - Math.floor((lo - 0.1) / q) <= 6) || 100;
+  const y0 = Math.floor((lo - 0.1) / st) * st, y1 = Math.ceil((hi + 0.1) / st) * st;
+  TYRES.forEach((t, i) => {
+    const pt = r => r[10] && r[11] && r[10][i] != null && r[11][i] != null, ks = [];
+    for (const r of rows) if (pt(r)) ks.push((r[10][i] + P0) / (r[11][i] + T0));
+    ks.sort((a, b) => a - b);                                        // lined up on the readings before any air loss: within ~1 psi of the best-filled tenth
+    const full = ks.filter(q => q > ks[Math.floor(ks.length * 0.9)] * 0.978), k = full.length ? full[full.length >> 1] : 0;
+    const line = [{ color: TY_C[i], w: 2.5, k, get: r => r[10] ? r[10][i] : null }];
+    if (k) line.push({ color: '#e8ecf1', w: 2, dash: [2, 3], get: r => { if (!pt(r)) return null; const q = k * (r[11][i] + T0) - P0; return Math.abs(q - r[10][i]) > TY_OFF ? q : null; } });
+    drawChart($('cTy' + i), v, line, y0, y1, st, '', false, null, false, 'Not heard yet');
+  });
   gAcc = accelOf(v.all);
   gLat = lateralOf(v.all);
   drawChart($('cG'), v, [{ color: G_C, label: true, fmt: a => (a >= 0 ? '+' : '') + a.toFixed(2) + 'g', get: r => gAcc.get(r) },
@@ -1287,14 +1332,11 @@ function drawLog() {
   const rd = (id, s) => { const e = $(id); if (e.innerHTML !== s) e.innerHTML = s; };
   let best = null, bi = v.all.length - 1;
   if (geo && v.all.length) {
-    if (hoverX != null) {
-      const tt = geo.t0 + (Math.max(PAD.l, Math.min(PAD.l + geo.pw, hoverX)) - PAD.l) / geo.pw * geo.span;
-      bi = 0; v.ac.forEach((c, i) => { if (Math.abs(c - tt) < Math.abs(v.ac[bi] - tt)) bi = i; });
-    }
+    if (pi >= 0) bi = pi;
     best = v.all[bi];
   }
-  if (!best) { for (const id of ['rdOil', 'rdCool', 'rdLoad', 'rdRpm', 'rdG', 'rdLat']) rd(id, ''); rdS(''); for (let i = 0; i < 4; i++) rd('rdT' + i, '--'); return; }
-  const f1 = x => x == null ? '--' : (+x).toFixed(1), ps = (i) => best[10] && best[10][i] != null ? best[10][i].toFixed(1) : '--';
+  if (!best) { for (const id of ['rdOil', 'rdCool', 'rdLoad', 'rdRpm', 'rdG', 'rdLat']) rd(id, ''); rdS(''); for (let i = 0; i < 4; i++) for (const k of ['p', 'c']) { rd('rdT' + k + i, '--'); rd('chT' + k + i, ''); } return; }
+  const f1 = x => x == null ? '--' : (+x).toFixed(1);
   rd('rdOil', f1(best[1]) + '°');
   rd('rdCool', f1(best[2]) + '°');
   rdS(`${best[8] ? '≈' : ''}${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)} · ${best[3]} rpm` +
@@ -1303,7 +1345,12 @@ function drawLog() {
       v.bands.filter(b => bi + v.i0 >= b.a && bi + v.i0 <= b.b).map(b => ` · <span style="color:${STATE_C[b.s]}">${b.s}</span>`).join(''));
   rd('rdLoad', Math.round(loadOf(best[3], best[4])) + ' %');
   rd('rdRpm', `thr ${best[4]}%`);
-  for (let i = 0; i < 4; i++) rd('rdT' + i, ps(i));
+  for (const [k, col, dp] of [['p', 10, 1], ['c', 11, 0]]) for (let i = 0; i < 4; i++) {
+    const x = r => r[col] && r[col][i] != null ? r[col][i] : null, a = rows.find(r => x(r) != null), now = x(best);
+    rd('rdT' + k + i, now == null ? '--' : now.toFixed(dp));
+    const ch = a && now != null ? +(now - x(a)).toFixed(dp) : null;      // change since the left edge of the graph
+    rd('chT' + k + i, ch == null ? '' : ch === 0 ? 'steady' : (ch > 0 ? '+' : '−') + Math.abs(ch).toFixed(dp));
+  }
   const g = gAcc.get(best);
   rd('rdG', g == null ? '--' : (g >= 0 ? '+' : '') + g.toFixed(2) + ' g');
   const cal = latCal || { n: 0 }, la = gLat.get(best);
@@ -1315,46 +1362,45 @@ function drawLog() {
 
 // Temp chart: drag sideways = scroll the timeline (finger follows the graph, so 1 min across the
 // screen is ~0.2 s per pixel); a tap without dragging = crosshair + values.
+// Front tires: drag = scroll. Rear tires: tap or drag = pick a moment, marked on every graph (owner 31 Dec).
 // Load chart: touch and drag = move the crosshair to read the load at each moment (no scrolling).
 // Up/down swipes still scroll the page on both.
 let drag = null;                       // { id, x0, end0, moved }
-let hoverSrc = 'cTemp';                // which chart the crosshair came from (tooltip placement)
 for (const id of ['cLoad', 'cG']) {
   const c = $(id);
   const xOf = e => e.clientX - c.getBoundingClientRect().left;
   let scrub = null;
-  const at = e => { hoverSrc = id; hoverX = xOf(e); drawLog(); };
+  const at = e => pickAt(xOf(e));
   c.addEventListener('pointerdown', e => { scrub = e.pointerId; try { c.setPointerCapture(e.pointerId); } catch (err) {} at(e); });
   c.addEventListener('pointermove', e => { if (scrub === e.pointerId || e.pointerType === 'mouse') at(e); });
   const end = e => { if (scrub === e.pointerId) scrub = null; };     // values stay shown after lifting the finger
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
-  c.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && scrub == null) { hoverX = null; drawLog(); } });
+  c.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && scrub == null) unpick(); });
 }
-for (const id of ['cTemp', 'cTyre']) {
-  const c = $(id);
-  const xOf = e => PAD.l + (e.clientX - c.getBoundingClientRect().left - PAD.l) * (c.clientWidth - PAD.l - PAD.r) / (c.clientWidth - PAD.l - padR(id));
+for (const id of ['cTemp', ...TY_IDS]) {
+  const c = $(id), picks = () => id === 'cTy2' || id === 'cTy3' || (isTy(id) && !logWin);   // rear tires pick a moment, front tires scroll (All = nothing to scroll, so they pick too)
+  const xOf = e => PAD.l + (e.clientX - c.getBoundingClientRect().left - padL(id)) * (refW() - PAD.l - PAD.r) / (c.clientWidth - padL(id) - padR(id));
   c.addEventListener('pointerdown', e => {
-    hoverSrc = id;
     drag = { id: e.pointerId, x0: e.clientX, end0: curEnd(), moved: false };
     try { c.setPointerCapture(e.pointerId); } catch (err) {}
-    if (e.pointerType === 'mouse') { hoverX = xOf(e); drawLog(); }
-  });
+    });
   c.addEventListener('pointermove', e => {
     if (drag && drag.id === e.pointerId) {
       const dx = e.clientX - drag.x0;
       if (!drag.moved && Math.abs(dx) < 6) return;                   // small wobble = still a tap
+      if (picks()) { drag.moved = true; pickAt(xOf(e)); return; }      // only once it moves sideways, so page scrolling leaves no mark
       if (!logWin || !log.length) return;
-      drag.moved = true; hoverX = null;
-      const secPerPx = logWin / Math.max(50, c.clientWidth - PAD.l - padR(id));
+      drag.moved = true;
+      const secPerPx = logWin / Math.max(50, c.clientWidth - padL(id) - padR(id));
       panTo(Math.max(cFirst() + logWin, drag.end0 - dx * secPerPx)); // drag right = back in time
-    } else if (e.pointerType === 'mouse') { hoverSrc = id; hoverX = xOf(e); drawLog(); }
+    } else if (e.pointerType === 'mouse' && (picks() || !isTy(id))) pickAt(xOf(e));
   });
   const end = e => {
-    if (drag && drag.id === e.pointerId && !drag.moved && e.type === 'pointerup') { hoverX = xOf(e); drawLog(); }
+    if (drag && drag.id === e.pointerId && !drag.moved && e.type === 'pointerup') { if (isTy(id) && !picks() && pickT != null) unpick(); else pickAt(xOf(e)); }
     drag = null;
   };
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
-  c.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !drag) { hoverX = null; drawLog(); } });
+  c.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !drag && !isTy(id)) unpick(); });
 }
 document.querySelectorAll('[data-win]').forEach(b => b.onclick = () => {
   logWin = +b.dataset.win; document.querySelectorAll('[data-win]').forEach(x => x.classList.toggle('sel', x === b)); drawLog();
@@ -1364,8 +1410,8 @@ $('pan').addEventListener('input', e => panTo(+e.target.value));
 const curEnd = () => logEnd == null ? cLast() : logEnd;
 $('panL').onclick = () => panTo(Math.max(cFirst() + logWin, curEnd() - logWin / 2));
 $('panR').onclick = () => panTo(curEnd() + logWin / 2);
-$('panLive').onclick = () => panTo(Infinity);
-for (const id of ['cTemp', 'cLoad', 'cTyre', 'cG']) $(id).addEventListener('wheel', e => {
+$('panLive').onclick = () => { pickT = null; panTo(Infinity); };
+for (const id of ['cTemp', 'cLoad', 'cG', ...TY_IDS]) $(id).addEventListener('wheel', e => {
   const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? e.deltaY : 0);
   if (!d || !logWin || !log.length) return;
   e.preventDefault();
@@ -1412,10 +1458,9 @@ $('flagList').onclick = e => {
   if (i < 0) { flagFind(); flagShow(); return; }                         // log was cleared or trimmed since
   flagCur = f.row;
   if (!logWin || logWin > 300) document.querySelector('[data-win="60"]').click();
-  const t = cTimes()[i], c = $('cG');
+  const t = cTimes()[i];
   panTo(Math.max(cFirst() + logWin, Math.min(cLast() - 0.01, t + logWin / 2)));     // just short of the end = stays put while recording
-  const v = view();
-  hoverX = PAD.l + (t - v.t0) / Math.max(1, v.t1 - v.t0) * (c.clientWidth - PAD.l - PAD.r);
+  pickT = f.row[0];
   drawLog();
   document.querySelectorAll('#flagList button').forEach(x => x.classList.toggle('sel', x === b));
 };
