@@ -311,7 +311,7 @@
   <div class="ctitle" id="tplMsg"></div>
   <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
-<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v57 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
+<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v58 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
 
 <script src="drive_state.js"></script>
 <script>
@@ -796,7 +796,16 @@ $('connect').onclick = async () => {
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && device && device.gatt.connected) { keepAwake(); setTimeout(dlogCatchUp, 1500); } });
 
-// Demo: a fake cold-start pull so the layout can be checked without the car.
+// Demo: a simulated flying lap of Sepang, looped (not recorded data). Racing line: TUM racetrack-database (OpenStreetMap);
+// gearing + pull matched to the owner's logs; grip, braking and the temperatures are estimates. Made by lap-sim.js + build.py.
+const LAP_T = 174.48, LAP_N = 698;             // lap time (s), points; 9 base-36 characters each: km/h x 7, rpm / 6, (lateral g + 1.5) x 400 (+ = left), throttle x 10, gear + 8 if braking
+const LAP = 'qemtgprs4qlmzgprs4qtn6gprs4r0ncgprs4r7nigprs4renogprs4rlnugors4rso0gors4rzo6gors4s5ocgors4scoigors4sjongors4sqotgors4swozgors4t3p4gors4t9pagnrs4tfpggnrs4tlplgnrs4tspqgnrs4typvgnrs4u4q1gnrs4uaq6gnrs4ugqbgmrs4umqggmrs4usqlgmrs4uxqqgmrs4v3qvgmrs4v9r0gmrs4vfr5glrs4vkraglrs4vprfglrs4vvrjglrs4w0roglrs4w5rsgkrs4wbrxgkrs4wgs1gkrs4wls6gkrs4wqsagkrs4wvsegjrs4wzsigjrs4x4smgjrs4x9sqgjrs4xdsugirs4xisygirs4xmt2girs4xht5gig14warwgi00cuuqngi00ct9pagj00crto1gi00cq9mpg700cotlgf700cnck5dc00cm2j2bm00ckuiva800fjsn59f00birlx8t00bhvkw8e00bgzjv8300bg7iy7v00bfei07o00beqh77g00be3gg7500bdmm56t00fdan96i00ad2mv6b00acwml680c2cumi682o2csmg68232cqmc69002ckm16b00acalk6e00abyky6g00abokg6f00abfk26a00ab9jq6800ab4ji68222b5ji6b6n2b8jp6k962bek072eb2bpki7tjo2c3l68qoe2ckm2a1rr2d2mwbkrs2dkntdkrs2e1onfsrs2ejpiilrs2erqblbho2e1olnk00ad5n1or00acdlopn00abtkoq700abdjwqm00ab4jhqx00aaxj6r300aavj1r44y2axj5r27f2b0jbqv8i2b5jkqjc82bdjxq6fi2bokgpqil2c0l1palb2cflroqob2cumjo5r02dcnfners2dto8mmrs2ebp4lmrs2erpwkkrs2f9qrj8rs2forihurs2g5sbg6rs2gkt1enrs2gus1dca47gvlscm2j7h3k0c7rs3hekdbzrs3hrksbvrs3i3l6brrs3iflkbnrs3iqlxblrs3j2mbbjrs3jdmobhrs3jpn2bgrs3k0nfbfrs3kcnsbfrs3kmo5bers3kxoibdrs3l8oubcrs3ljp7bars3ltpib8rs3m3pvb1rs3mdq6aqrs3mnqiaars3mwqt9yrs3n6r59trs3nfrf9srs3nprq9qrs3nys19lrs3o7sb9drs3ofsl92rs3onsv8nrs3ovt48brs3p3td86rs3p9tm8fk73p8on91007p9lu9mp94pgm0a2rs4pnm6acrs4pumcamrs4q1miaxrs4q8mobbrs4qfmubsrs4qmn0ccrs4qtn6cwrs4r0ncdhrs4r7nidyrs4renoefrs4rlnuevrs4rso0fcrs4rzo6ftrs4s6ocgdrs4scoigwrs4sjoohbrs4spothgrs4swozhhrs4t2p4hgrs4t9pahgrs4tfpfhgrs4tmplhfrs4tspqhfrs4typwhers4u4q1hers4uaq6hdrs4ugqbhcrs4umqghcrs4usqlhbrs4uxqqhbrs4v3qvhcrs4unqlhb52ctbpcha00crrnzh700cqbmqgx00corlefz00cnck5ei00clviwcp00cknjkba00fjfmpa400bieli9b00bhekc8n00bgkjd8300bftih7j00bf8ht7300berh96r00beggw6i00be7gm6b00be0ge6900bdwn5692g7dxof6f8z2e2on6scq2e9p07di42empm84nk2f0qb8vrc2fgr49qrs2fvruamrs2gbsmbprs2gptbcsrs2gvpfdy007gxjqetf53h8k6fdrs3hkkkfmrs3hxkzftrs3i9ldfyrs3illrg4rs3ixm5gars3j9mjgirs3jlmxgqrs3jxnbh0rs3k8nohars3kko2hlrs3kuoehwrs3l6osi9rs3lgp4imrs3lsphj1rs3m2ptjgrs3mdq6jwrs3mnqhkcrs3mxqukurs3n6r5lcrs3nhrhlwrs3nqrrmirs3nzs2ndrs3o7scoars3ogsmp8rs3oosvpyrs3ort4qfd63oeskqg00bnsruqb00bn8r6qc00bmrqlqm00bmgqaqy00bmbq3r38v3mcq6r1dz3mfq9qxe03miqcqwe13mkqfqxe23mnqiqveb3mrqmqqhi3mvqrqqhz3myqvqwej3n0qyr2953n0qxr4cv3n3r0r3e93n4r3r38j3n4r2r2bg3n7r5qqga3ndrcpxqq3nmrnolrs3nurxn3rs3o4s8ldrs3odsijsrs3omsti2rs3ovt3g7rs3p4tedgrs3owtaaz7lbnwry9f00bmxqt8t00blzpp8a00bl8ou7q00bklo27500bk6nl6n00bjynb6b17bjwnb6bd73k0ne6ng33k6nm72ni3kgnx7grl3kqo97rrs3l0ol83rs3laow8frs3lkp98prs3lupk8wrs3m4pw92rs3mdq79drs3mnqj9xrs3mxqtakrs3n7r5bars3ngrgbwrs3nqrscirs3nzs2d1rs3o9sedkrs3oisoe3rs3orszeprs3ozt9fbrs3p8tjfyrs3paqcge007palugmho4pgm0gnrs4pom7gnrs4pvmdgmrs4q3mkglrs4qamqglrs4qimwgkrs4qpn2gkrs4qwn9gjrs4r3nfgirs4rbnlghrs4rhnrgbrs4rpnxfdrs4rpo3dck74qun6ax00cprm99m00conlb9700cnnkg9400cmljj8z00clnip8s00ckok28g00fjvn87w00bj9mh7300bizm76h00biwm46bcw3izm76ecx3izma6h5x3iqlw6h00biglm6c00biale69003i7lb699j3iale6ecr3ielj6uis3imls7fqa3ixm681rs3j8mi89rs3jjmv83rs3jtn77urs3k4nk7urs3kenv82rs3kpo88lrs3kzoj9crs3laowa8rs3lkp8aurs3luplb8rs3m4pwbhrs3mfq8bqrs3mpqkc1rs3mzqwclrs3n8r7dgrs3njrjeqrs3nsrufxrs3o2s6gwrs3obsghcrs3olsshers3ott2hcrs3p2tch9rs3p9tmh8ho3p9ooh7007pblvh7rs4pim2h7rs4pqm8h7rs4pxmfh6rs4q5mlh6rs4qcmsh6rs4qkmyh6rs4qrn4h5rs4qynbh5rs4r5nhh5rs4rdnnh5rs4rjnth5rs4rqnzh5rs4rxo5h4rs4s4obh4rs4sbogh4rs4siomh4rs4soosh4rs4svoyh4rs4t1p3h4rs4skosh43hcr8njh200cpnm6h000co7kxgz00cmnjkh000cl7ibhc00cjnm2ie00fialejw00bgwjrln00bfrign100beoh6o500bdthsow00fczmqph00acbljpv00abpkhq900ab9jrqk00aayj8qw00aasiwr300aaoinr4422aqitr28c2auj0qt942b0j9qedf2b9jrpvho2blkbpekp2bzl0ovnf2celroepr2cwmnnvro2ddngnbrs2dvocmlrs2ecp5lsrs2etq0ksrs2f9qsjprs2fqrmicrs2g6sdgyrs2glt4f9rs2guridl7l7gvkqbu7l7h3k0acrs3hfke94rs3hqkr8krs3i2l58irs3idli8nrs3iplw8qrs3izm88mrs3jbml8frs3jlmy8drs3jwnb8mrs3k7nm8zrs3kinz9drs3ksob9krs3l3oo9mrs3lcp09mrs3lnpc9mrs3lxpn9lrs3m7pz9lrs3mgqa9mrs3mrqm9mrs3n0qx9nrs3n9r89nrs3nirj9ors3nrru9krs3ngri9d2jbmgq98z00bljp78h00bkno68100bjvn97u00bj2mb7q00biblg7o00bhkkj7k00bgwjs7c00bgcj36z00bfzio6l00bfqie6b00bfmi8685u3foic6ac53frig6gcn3fwil6she3g3iu78ng3gej77xrs3gqjk8prs3h2jz9jrs3hdkca6rs3hqkqatrs3i1l4bers3ielic4rs3iplwctrs3j1madjrs3jdmne3rs3jpn2eirs3k0nferrs3kcnseyrs3kno5f4rs3kyojfbrs3l9ovfjrs3lkp9fsrs3lvplg1rs3m6pygbrs3mgqaglrs3mrqmgxrs3n0qyh9rs3nbrahnrs3nkrli0rs3nvrxifrs3o4s8itrs3odsjjars3omstjrrs3ovt4kgrs3p3tdlars3pat8mbf57p9o9n5007p9lvnyp94oslfoh00cntkkow00cn0jvph00cmcjbq700clzizqr00clrisr20uclnipr47b4lmipr46o4lnior3dj4lpirquhl4luivq8qv4m1j2p6rs4m9j8o1rs4mhjfmsrs4mojllmrs4mxjtkbrs4n4jzj3rs4ndk7hurs4nlkegrrs4ntklfkrs4o1kse9rs4o9kzcjrs4ohl5arrs4oolb8yrs4ovlh7trs4p1ln7irs4p8ls7prs4pfly7trs4plm47hrs4pgm1712jcp0lm6t00cokl86o00co5kw6n00cnokh6q00cn7k26t00cmpjm6s00cm9j86q00clrit6r00claie6u00ckpkk6z00fk5nk7200bjimu7300biym67000bielj6v00bhxl06t00bhfke6u00bgwjr6x00bgbj36x00bfuij6t00bffi16m00bf5hp6f00bexhg6a00beqh86800bekh168003eigz685k3ekh16bc23enh56kdu3euhd72la3f3ho7nr23fgi28frs3frig97rs3g4iua2rs3gfj8atrs3gsjnbnrs3h4k1cgrs3hhkgdgrs3hskuehrs3i5l9fgrs3ihlmg2rs3ium1gers3j5mfghrs3jhmtghrs3jtn6ghrs3k5nkggrs3kgnxggrs3krobggrs3l2ongfrs3ldp1gfrs3lopdgfrs3lzpqgfrs3m9q2gfrs3mkqfggrs3muqqggrs3n5r3ggrs3nereggrs3nprqghrs3nys1ghrs3o8sdghrs3ohsnghrs3oqsygirs3ozt8ghrs3p7tjghrs3paqrgi007paltgif54pglzgirs4pom6girs4pvmdgirs4q3mjgirs4qampgirs4qhmwgirs4qon2girs4qwn9gjrs4r3negjrs4ranlgjrs4rhnrgkrs4ronxgkrs4rvo3gkrs4s2o9glrs4s8oeglrs4sfokglrs4smoqgmrs4stowgmrs4szp1gnrs4t5p7gnrs4tcpcgnrs4tipigors4topngors4tvptgors4u1pygprs4u7q3gprs4udq8gprs4ujqegqrs4uoqigqrs4uuqogqrs4v0qsgrrs4v6qygrrs4vbr2grrs4vhr7gsrs4vmrcgsrs4vsrhgsrs4vxrlgtrs4w3rqgtrs4w8rugtrs4wdrzgsrs4wis3gsrs4wns8gsrs4wsscgtrs4wxsggzrs4x0skhcrs4w9rwhu00cuuqni700ctapbif00crvo3ih00cqcmrih00cowljir00cnek8jo00cm3j2kx00ckrj8ma00fjmmynb00bijloo600bhmkmou00bgrjmpe00bg2ispt00bfei0q400beuhdqa00beagpqg00bdvj2qm00fdinoqv00adanbr100ad4myr40a2d1mur42f2d1mvr45t2d3myr46d2d4n1r45i2d5n2r44n2d6n4r45j2d8n8r38s2dcneqy8t2dgnlqnbg2donyq7g32dxofppk12eap2p3o02eppsohr62f6qlnsrs2flrcn4rs2g1s5mdrs2ggsulmrs2gttlkpk72gwnwjp007h0jwimp93hbkahtrs3hokph6rs3i0l3gvrs3idligrrs3iplwgqrs3j1magqrs3jdmogqrs3jpn2gqrs3k0nfgqrs3kcntgqrs3kno6gqrs3kyojgqrs3l9owgqrs3llp9gqrs3lvplgqrs3m6pygqrs3mgqagqrs3mrqngqrs3n1qygqrs3nbragqrs3nlrmgqrs3nvrygqrs3o4s8gqrs3oeskgqrs3onsugqrs3owt5gqrs3p4tfgprs3pasegpa47p9nggp2j7pdlxgprs4plm4gprs4ptmagprs4q0mhgprs4q7mngprs4';
+function lapAt(t) {
+  const x = (t % LAP_T) / LAP_T * LAP_N, i = Math.floor(x) % LAP_N, f = x - Math.floor(x), a = i * 9, b = (i + 1) % LAP_N * 9;
+  const v = (o, k) => { const p = parseInt(LAP.substr(a + o, 2), 36), q = parseInt(LAP.substr(b + o, 2), 36); return (p + (q - p) * f) / k; };
+  const c = parseInt(LAP[a + 8], 36);
+  return { spd: v(0, 7), rpm: v(2, 1 / 6), ay: v(4, 400) - 1.5, thr: v(6, 10), gear: (c & 7) === 7 ? 255 : c & 7, brake: c > 7 };
+}
 function stopDemo() {
   if (!demoTimer) return;
   clearInterval(demoTimer); demoTimer = null; whlHex = null; $('demo').textContent = 'Demo';
@@ -806,69 +815,50 @@ function stopDemo() {
 $('demo').onclick = () => {
   if (demoTimer) { stopDemo(); return; }
   $('demo').textContent = 'Stop';
-  // Scripted drive, looped: idle, pull 1st-2nd-3rd to the (cold or hot) shift point, cruise in 4th, slow down, idle.
-  // Oil warms 30 -> 98 C over ~2 min so the cold redline steps up; exhaust uses the firmware's rules.
-  const KMH_PER_1000 = [0, 9.5, 16, 24, 33];                         // E46 330 approx, per gear
-  let t = 0, rpm = 850, thr = 0, gear = 0, phase = 'idle', phaseT = 0, oil = 30, cool = 45, ex = false, lowT = 0, hiT = 0, spd = 0;
-  demoTimer = setInterval(() => {
-    const dt = 0.1; t += dt; phaseT += dt;
-    oil = Math.min(98, oil + 0.6 * dt); cool = Math.min(90, cool + 0.8 * dt);
-    const bands = [[40,3500],[46,4000],[54,4500],[64,5000],[78,5500],[95,6000]];
-    let redline = 6500; for (const [c, r] of bands) if (oil < c) { redline = r; break; }
-    const shiftAt = redline - 100;
-    let target = rpm, rate = 1500;                                    // rpm/s
-    if (phase === 'idle') { gear = 0; thr = 0; target = 850; if (phaseT > 14 && spd < 1) { phase = 'pull'; gear = 1; phaseT = 0; } }
-    else if (phase === 'pull') {
-      thr = Math.min(100, thr + 200 * dt); target = shiftAt; rate = [0, 1900, 1300, 900][gear];
-      if (rpm >= shiftAt - 5) {
-        if (gear < 3) { phase = 'shift'; phaseT = 0; }
-        else { phase = 'cruise'; gear = 4; phaseT = 0; rpm = rpm * KMH_PER_1000[3] / KMH_PER_1000[4]; }
-      }
-    } else if (phase === 'shift') {
-      thr = 0;
-      if (phaseT > 0.35) { rpm = rpm * KMH_PER_1000[gear] / KMH_PER_1000[gear + 1]; gear++; phase = 'pull'; phaseT = 0; }
-    } else if (phase === 'cruise') {
-      thr = phaseT < 2 ? 0 : 22; target = 2600; rate = 700;
-      if (phaseT > 8) { phase = 'slow'; phaseT = 0; }
-    } else if (phase === 'slow') {
-      thr = 0; target = 1100; rate = 350;
-      if (rpm <= 1150) { phase = 'idle'; phaseT = 0; gear = 0; }
-    }
-    if (phase !== 'shift') rpm += Math.max(-rate * dt, Math.min(rate * dt, target - rpm));
-    if (phase === 'idle' && phaseT < 0.3) rpm = Math.max(850, rpm - 300);
-    const vTarget = gear ? rpm / 1000 * KMH_PER_1000[gear] : 0;
-    spd += Math.max(-12 * dt, Math.min(30 * dt, vTarget - spd));      // braking to a stop is gradual
-    const speed = spd;
-    {                                                                   // fake 0x1F0: weaving turns while moving
-      const ay = spd > 5 ? 0.35 * Math.sin(t / 4) : 0, ms = spd / 3.6;   // true lateral g, + = left
-      const dv = ms > 1 ? ay * 9.81 * TRACK_F / ms * 3.6 : 0;           // km/h right minus left
-      const lt = 0.010 * ay * spd;                                      // load transfer: outer tyre spins faster
-      const w = [spd - dv / 2 - lt / 2, (spd + dv / 2 + lt / 2) * 1.004, spd - dv / 2 - lt / 2, spd + dv / 2 + lt / 2];
+  const heat = (t, from, to, tau) => to - (to - from) * Math.exp(-t / tau);
+  const COLD = [[31.6, 32], [31.6, 32], [31.6, 32], [31.9, 32]], HOT = [96, 93, 85, 82];   // leaving the pits; settled air temp FL FR RL RR (more right turns: left side works harder)
+  const redline = 6500, top = [0, 0, 0, 0];                         // oil is past 95 C the whole lap: full redline
+  let t = 0, ex = false, lowT = 0, hiT = 0, tyT = -1;
+  const step = dt => {                                              // move the lap on by dt seconds, returns what the board would send
+    t += dt;
+    const p = lapAt(t), oil = heat(t, 96, 111, 150), cool = heat(t, 90, 97, 120), ms = p.spd / 3.6;
+    {                                                               // fake 0x1F0: the four wheels through the turn
+      const yaw = p.ay * 9.81 / ms, dv = yaw * TRACK_F * 3.6;       // km/h right minus left
+      const lt = 0.010 * p.ay * p.spd;                              // load transfer: outer tire spins faster
+      const fr = Math.hypot(p.spd, yaw * WHEELBASE * 3.6), d = (dv + lt) / 2;
+      const w = [fr - d, (fr + d) * 1.004, p.spd - d, p.spd + d];
       whlHex = w.map((x, i) => { const n = Math.max(0, Math.round(x * 16)) & 0x0FFF;
         return (n & 0xFF).toString(16).padStart(2, '0') + ((n >> 8) | (i === 0 ? (Math.round(t * 10) % 4) << 5 : 0)).toString(16).padStart(2, '0'); }).join('');
     }
-    if (!ex && rpm > 4000) { hiT += dt; if (hiT >= 3) ex = true; } else hiT = 0;     // firmware: OPEN after 3 s > 4000
-    if (ex && rpm < 2500) { lowT += dt; if (lowT >= 3) ex = false; } else lowT = 0;   // CLOSE after 3 s < 2500
-    render({ rpm: Math.round(rpm), coolant: cool, oil, thr: Math.round(thr), speed, redline, tone: redline - 150,
-      rpmOk: true, dme2Ok: true, oilOk: true, spdOk: true, exOpen: ex, exClosed: !ex,
-      shiftTone: rpm >= redline - 150, sim: true, gear: phase === 'shift' ? 255 : spd < 3 ? 0 : gear,
-      brake: phase === 'slow' || (phase === 'idle' && (spd > 0.5 || phaseT < 13)) });
-    if (Math.round(t * 10) % 10 === 0) {
+    if (!ex && p.rpm > 3200) { hiT += dt; if (hiT >= 1.5) ex = true; } else hiT = 0;     // firmware: OPEN after 1.5 s > 3200
+    if (ex && p.rpm < 2500) { lowT += dt; if (lowT >= 3) ex = false; } else lowT = 0;     // CLOSE after 3 s < 2500
+    [oil, cool, p.rpm, p.spd].forEach((x, i) => { top[i] = Math.max(top[i], x); });
+    if (Math.floor(t) !== tyT) {                                    // once a second: tires + peaks
+      tyT = Math.floor(t);
       const tb = new DataView(new ArrayBuffer(24));
-      [0, 1, 2, 4].forEach((fl, i) => tb.setUint8(20 + i, Math.floor(t / 10) % 2 ? fl : [1, 0, 8, 4][i]));   // demo: cycle the 4 alerts
-      [[32.4, 38, 100, 2], [32.1, 39, 95, 4], [31.8, 36, 100, 1], [24.6, 35, 90, 3]].forEach(([p, c, b, a], i) => {
-        tb.setUint16(i * 5, Math.round((p + Math.sin(t / 5 + i) * 0.3) * 100), true);
-        tb.setInt8(i * 5 + 2, c); tb.setUint8(i * 5 + 3, b); tb.setUint8(i * 5 + 4, a);
+      COLD.forEach(([p0, c0], i) => {
+        const age = (tyT + i * 4) % 15, c = Math.round(heat(Math.max(0, tyT - age), c0, HOT[i], 130));   // each sensor sends every ~15 s
+        const psi = (p0 + P0) * (c + T0) / (c0 + T0) - P0;         // same air, warmer
+        tb.setUint16(i * 5, Math.round(psi * 100), true); tb.setInt8(i * 5 + 2, c);
+        tb.setUint8(i * 5 + 3, [100, 95, 100, 90][i]); tb.setUint8(i * 5 + 4, age); tb.setUint8(20 + i, psi >= 40 ? 1 : 0);   // board: HOT from 40 psi
       });
       renderTyres(tb);
       const pb = new DataView(new ArrayBuffer(16));
-      [[0, oil, 40 + oil * 0.6, 6120, 112], [8, 118, 104, 6480, 214]].forEach(([b, o, c, r, s]) => {
+      [[0, ...top], [8, 118, 104, 6480, 214]].forEach(([b, o, c, r, s]) => {
         pb.setInt16(b, Math.round(o * 10), true); pb.setInt16(b + 2, Math.round(c * 10), true);
-        pb.setUint16(b + 4, r, true); pb.setUint16(b + 6, s * 10, true);
+        pb.setUint16(b + 4, Math.round(r), true); pb.setUint16(b + 6, Math.round(s * 10), true);
       });
       renderPeaks(pb);
     }
-  }, 100);
+    return { rpm: Math.round(p.rpm), coolant: cool, oil, thr: Math.round(p.thr), speed: p.spd, redline, tone: redline - 150,
+      rpmOk: true, dme2Ok: true, oilOk: true, spdOk: true, exOpen: ex, exClosed: !ex,
+      shiftTone: p.rpm >= redline - 150, sim: true, gear: p.gear, brake: p.brake };
+  };
+  // The lap before this one goes straight into the graphs, so they are full (and lateral g is calibrated) from the first second.
+  const now = Date.now(), n = Math.floor(LAP_T * LOG_HZ);
+  for (let i = 0; i < n; i++) { lastD = step(LAP_T / n); logRow(now - (n - 1 - i) * LAP_T / n * 1000); }
+  let was = now;
+  demoTimer = setInterval(() => { const d = Date.now(), dt = Math.min(0.5, (d - was) / 1000); was = d; if (dt > 0) render(step(dt)); }, 100);   // real time; pauses while the page is hidden
 };
 
 // ---------------- temps vs load log (kept in this browser, 1 sample/s, last 6 h) ----------------
