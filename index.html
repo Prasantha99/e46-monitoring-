@@ -268,7 +268,7 @@
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#e8742a"></i>Oil<b id="rdOil"></b></span><span><i style="background:#3b8fe0"></i>Coolant<b id="rdCool"></b></span></div>
   <canvas id="cTemp" data-h="170"></canvas>
-  <div class="ctitle">Load = throttle × rpm. Dashed = gear change, red = brake. Drag temps to scroll; touch load or g to read values. Tires: + / − = change across the graph; a dotted white line shows up where temp and psi stop matching. Top two tire graphs: drag to scroll, tap to clear the mark. Bottom two: tap or drag to pick a moment, shown on every graph.</div>
+  <div class="ctitle">Load = throttle × rpm. Dashed = gear change, red = brake. Drag temps to scroll; touch load or g to read values. Tires: + / − = change across the graph; a dotted white line shows up where temp and psi stop matching. Top two tire graphs: tap or drag to pick a moment, shown on every graph. Bottom two: drag to scroll, tap to clear the mark.</div>
   <div class="legend stat"><span class="rdS"></span></div>
   <div class="legend"><span><i style="background:#9aa3ad"></i>Load<b id="rdLoad"></b></span><span class="rdr" id="rdRpm"></span></div>
   <canvas id="cLoad" data-h="120"></canvas>
@@ -311,7 +311,7 @@
   <div class="ctitle" id="tplMsg"></div>
   <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
-<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v59 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
+<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v60 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
 
 <script src="drive_state.js"></script>
 <script>
@@ -1083,7 +1083,7 @@ const G_C = '#9aa3ad';
 const TY_C = ['#4C9BEB', '#F0703C', '#2DBE8C', '#C08BF5'];            // FL FR RL RR: one color per tire (name, numbers, line); scales stay gray, one line reads as both psi and temp (owner 31 Dec)
 const T0 = 273.15, P0 = 14.7, TY_OFF = 1;              // warm air: (psi + 14.7) / (°C + 273.15) stays the same unless air leaves; past 1 psi off = shown apart
 $('tyG').innerHTML = ['Front left', 'Front right', 'Rear left', 'Rear right'].map((n, i) =>
-  `<div><div class="th"><i style="background:${TY_C[i]}"></i>${n}<span>${i < 2 ? '↔ scroll' : '↔ pick'}</span></div><div class="tv"><b style="color:${TY_C[i]}"><span id="rdTp${i}" style="all:unset">--</span><i>psi</i></b><b style="color:${TY_C[i]}"><span id="rdTc${i}" style="all:unset">--</span><i>°C</i></b></div>` +
+  `<div><div class="th"><i style="background:${TY_C[i]}"></i>${n}<span>${i < 2 ? '↔ pick' : '↔ scroll'}</span></div><div class="tv"><b style="color:${TY_C[i]}"><span id="rdTp${i}" style="all:unset">--</span><i>psi</i></b><b style="color:${TY_C[i]}"><span id="rdTc${i}" style="all:unset">--</span><i>°C</i></b></div>` +
   `<div class="tv"><span id="chTp${i}">&nbsp;</span><span id="chTc${i}"></span></div><canvas id="cTy${i}" data-h="136"></canvas></div>`).join('');
 let gAcc = new Map();
 $('stKey').innerHTML = STATE_KEY;
@@ -1351,7 +1351,7 @@ function drawLog() {
 
 // Temp chart: drag sideways = scroll the timeline (finger follows the graph, so 1 min across the
 // screen is ~0.2 s per pixel); a tap without dragging = crosshair + values.
-// Front tires: drag = scroll. Rear tires: tap or drag = pick a moment, marked on every graph (owner 31 Dec).
+// Front tires: tap or drag = pick a moment, marked on every graph. Rear tires: drag = scroll (owner 31 Dec, swapped in v60).
 // Load chart: touch and drag = move the crosshair to read the load at each moment (no scrolling).
 // Up/down swipes still scroll the page on both.
 let drag = null;                       // { id, x0, end0, moved }
@@ -1367,7 +1367,7 @@ for (const id of ['cLoad', 'cG']) {
   c.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && scrub == null) unpick(); });
 }
 for (const id of ['cTemp', ...TY_IDS]) {
-  const c = $(id), picks = () => id === 'cTy2' || id === 'cTy3' || (isTy(id) && !logWin);   // rear tires pick a moment, front tires scroll (All = nothing to scroll, so they pick too)
+  const c = $(id), picks = () => id === 'cTy0' || id === 'cTy1' || (isTy(id) && !logWin);   // front tires pick a moment, rear tires scroll (All = nothing to scroll, so they pick too)
   const xOf = e => PAD.l + (e.clientX - c.getBoundingClientRect().left - padL(id)) * (refW() - PAD.l - PAD.r) / (c.clientWidth - padL(id) - padR(id));
   c.addEventListener('pointerdown', e => {
     drag = { id: e.pointerId, x0: e.clientX, end0: curEnd(), moved: false };
