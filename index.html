@@ -120,6 +120,8 @@
   .logbox canvas { touch-action: pan-y; cursor: grab; }   /* sideways drags go to the chart scroll, up/down scrolls the page */
   .scrollrow button.sel { border-color: var(--text); }
   .scrollrow.hidden { display: none; }
+  .scrollrow button.off, #logInfo.off { color: var(--warn); }          /* not live */
+  body.notlive .rpmbox, body.notlive .grid { opacity: .4; }            /* old numbers, nothing is arriving */
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin: 8px 0 2px; white-space: nowrap; overflow: hidden; min-height: 18px; align-items: center; }
   .legend b { color: var(--text); font-weight: 600; margin-left: 5px; font-variant-numeric: tabular-nums; }
   .legend .rdr { margin-left: auto; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -311,7 +313,7 @@
   <div class="ctitle" id="tplMsg"></div>
   <textarea id="tplText" readonly hidden style="width:100%;height:160px;margin-top:8px;font:11px monospace;background:#111;color:#ddd;border:1px solid #444;border-radius:6px"></textarea>
 </section>
-<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v60 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
+<div class="ctitle" style="text-align:center;margin:12px 0 20px">page v62 · <a href="#" id="driveSetup" style="color:inherit">Drive setup</a></div>
 
 <script src="drive_state.js"></script>
 <script>
@@ -462,33 +464,85 @@ async function keepAwake() {
   try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.onrelease = () => wakeLock = null; } } catch (e) {}
 }
 
-async function connectGatt() {
-  if (!device) return;
-  setStatus('Connecting to ' + (device.name || 'E46'), 'busy');
-  const server = await device.gatt.connect();
-  const svc = await server.getPrimaryService(SVC);
-  const ch = await svc.getCharacteristic(CHR);
-  ch.addEventListener('characteristicvaluechanged', e => {
-    const now = Date.now(); if (lastLiveMs && now - lastLiveMs > 5000) dlogCatchUp();   // page was asleep (Bluefy in background): fetch the hole
-    lastLiveMs = now; render(parse(e.target.value)); });
-  await ch.startNotifications();
-  render(parse(await ch.readValue()));
+// ---- the link to the box (owner Jan 1, 3:24 AM: "the page isn't refreshing well") ----
+// One loop keeps trying until the box answers. Every step has a time limit, because in Bluefy a connect can wait forever.
+// The box sends live data 10 times a second, engine on or off; in 21,000 saved live rows the longest pause was about 1 s. The one
+// normal silence is a firmware update (engine off only), so with the engine off the page waits longer before it reconnects.
+const CONNECT_S = 15, STEP_S = 10, FRESH_S = 3, QUIET_S = 10, QUIET_OFF_S = 60;
+let linkUp = false, linkTry = 0, tryMs = 0, linkLoop = false, linkKick = () => {}, quietMs = 0, quietX = 1, watchMs = Date.now(), lastPkt = 0, rowMs = 0, liveWas = '';
+const step = (me, p, s) => new Promise((ok, no) => {
+  const late = m => no(Object.assign(new Error(m), { late: true })), t = setTimeout(() => late('no answer'), s * 1000);
+  p.then(x => { clearTimeout(t); me === linkTry ? ok(x) : late('old try'); }, e => { clearTimeout(t); no(e); });
+});
+const nap = ms => new Promise(r => setTimeout(r, ms));
+const lastDataTxt = () => log.length ? stamp(log[log.length - 1][0]) : '';
+// 'live' = engine data is arriving, 'idle' = the box answers but has no engine data (ignition off), 'none' = nothing is arriving
+function liveState() {
+  if (demoTimer) return 'live';
+  if (!device || !device.gatt.connected || !lastD || Math.abs(Date.now() - lastLiveMs) > FRESH_S * 1000) return 'none';
+  return lastD.rpmOk ? 'live' : 'idle';
+}
+function lostStatus(t, first) { const s = lastLiveMs && lastDataTxt(); setStatus(s ? `Not live since ${s}, ${t}` : first || t, 'busy'); }
+function linkDown() { linkUp = false; lostStatus('reconnecting', 'Disconnected, retrying...'); reconnectLoop(); }
+function onDrop() { if (!(device && device.gatt.connected)) linkDown(); }
+// A new packet restarts the count. It counts running time only: while Bluefy has the page asleep nothing is held against the link.
+function linkWatch() {
+  const now = Date.now(), dt = Math.min(1000, Math.max(0, now - watchMs)), st = liveState(); watchMs = now;
+  if (st !== liveWas) {
+    liveWas = st; document.body.classList.toggle('notlive', st === 'none' && !!lastD);
+    if (linkUp && !demoTimer) { if (st === 'none') lostStatus('waiting', 'Connected, waiting for data'); else setStatus('Connected: ' + (device.name || 'E46'), 'on'); }
+    drawLog();
+  }
+  if (!wantConnected || !device) return;
+  if (!linkUp) { if (!linkLoop) reconnectLoop(); return; }
+  if (!device.gatt.connected) { linkDown(); return; }                     // dropped without telling the page
+  if (Math.abs(now - lastPkt) < 3000) return;                             // a log download is flowing
+  quietMs += dt;
+  const off = lastD && !(lastD.rpmOk && lastD.rpm > 300);
+  if (quietMs > Math.min(120, (off ? QUIET_OFF_S : QUIET_S) * quietX) * 1000) {
+    quietX = Math.min(8, quietX * 2); quietMs = 0;                        // still silent after a reconnect: ask less often
+    try { device.gatt.disconnect(); } catch (e) {}
+    linkDown();
+  }
+}
+// back on the screen: don't wait for a try that began before
+function linkWake() {
+  if (document.visibilityState !== 'visible' || !wantConnected || !device || linkUp) return;
+  if (!linkLoop) reconnectLoop(); else if (Date.now() - tryMs > 3000) linkKick();
+}
+document.addEventListener('visibilitychange', linkWake); window.addEventListener('pageshow', linkWake);
+const onLive = e => {
+  const now = Date.now(); if (lastLiveMs && now - lastLiveMs > 5000) dlogCatchUp();   // page was asleep (Bluefy in background): fetch the hole
+  lastLiveMs = now; quietMs = 0; quietX = 1; render(parse(e.target.value)); };
+const onTyres = e => renderTyres(e.target.value), onPeaks = e => renderPeaks(e.target.value);
+const onDlog = e => { lastPkt = Date.now(); dlogPacket(e.target.value); };
+const onWhl = e => {
+  const v = e.target.value; whlHex = v.byteLength >= 9 && v.getUint8(8) ?
+    Array.from(new Uint8Array(v.buffer, v.byteOffset, 8), x => x.toString(16).padStart(2, '0')).join('') : null; };
+
+async function connectGatt(me) {
+  const go = (p, s = STEP_S) => step(me, p, s);
+  lostStatus('reconnecting', 'Connecting to ' + (device.name || 'E46'));
+  const server = await go(device.gatt.connect(), CONNECT_S);
+  const svc = await go(server.getPrimaryService(SVC));
+  const ch = await go(svc.getCharacteristic(CHR));
+  ch.addEventListener('characteristicvaluechanged', onLive);
+  await go(ch.startNotifications());
+  render(parse(await go(ch.readValue())));
   try {
-    const tp = await svc.getCharacteristic(TPMS), pk = await svc.getCharacteristic(PEAK);
-    tp.addEventListener('characteristicvaluechanged', e => renderTyres(e.target.value));
-    pk.addEventListener('characteristicvaluechanged', e => renderPeaks(e.target.value));
-    await tp.startNotifications(); await pk.startNotifications();
-    renderTyres(await tp.readValue()); renderPeaks(await pk.readValue());
-    cmdChr = await svc.getCharacteristic(CMD);
-  } catch (e) { showMsg('Board firmware has no TPMS/peaks yet.'); }
+    const tp = await go(svc.getCharacteristic(TPMS)), pk = await go(svc.getCharacteristic(PEAK));
+    tp.addEventListener('characteristicvaluechanged', onTyres);
+    pk.addEventListener('characteristicvaluechanged', onPeaks);
+    await go(tp.startNotifications()); await go(pk.startNotifications());
+    renderTyres(await go(tp.readValue())); renderPeaks(await go(pk.readValue()));
+    cmdChr = await go(svc.getCharacteristic(CMD));
+  } catch (e) { if (e.late) throw e; showMsg('Board firmware has no TPMS/peaks yet.'); }
   dlogStart(svc).catch(() => {});                                     // board drive log (firmware from 12 Dec on)
   try {                                                               // raw ASC wheel speeds (0x1F0), firmware 12 Dec on
-    const wh = await svc.getCharacteristic(WHL);
-    wh.addEventListener('characteristicvaluechanged', e => {
-      const v = e.target.value; whlHex = v.byteLength >= 9 && v.getUint8(8) ?
-        Array.from(new Uint8Array(v.buffer, v.byteOffset, 8), x => x.toString(16).padStart(2, '0')).join('') : null; });
-    await wh.startNotifications();
-  } catch (e) { whlHex = null; }
+    const wh = await go(svc.getCharacteristic(WHL));
+    wh.addEventListener('characteristicvaluechanged', onWhl);
+    await go(wh.startNotifications());
+  } catch (e) { if (e.late) throw e; whlHex = null; }
   setStatus('Connected: ' + (device.name || 'E46'), 'on');
   $('connect').classList.add('hidden'); showMsg('');
   keepAwake();
@@ -506,7 +560,7 @@ const enc = s => new TextEncoder().encode(s);
 async function dlogStart(svc) {
   if (!cmdChr) return;
   let ch; try { ch = await svc.getCharacteristic(DLOG); } catch (e) { return; }   // older firmware: nothing to do
-  ch.addEventListener('characteristicvaluechanged', e => dlogPacket(e.target.value));
+  ch.addEventListener('characteristicvaluechanged', onDlog);
   await ch.startNotifications(); dlChr = ch;
   await cmdChr.writeValue(enc('TIME ' + Math.floor(Date.now() / 1000)));
   dlCatchMs = Date.now(); dlogNewSession(); dlogRequest();
@@ -517,6 +571,18 @@ async function dlogStart(svc) {
 // costs a re-ask from the first missing index (the old version gave up after 2 tries and skipped the hole).
 let lastLiveMs = 0, dlCatchMs = 0;
 function dlogNewSession() { dl = { recs: new Map(), boots: {}, start: null, end: null, reqFrom: 0, tries: 0, last: Date.now(), next: 0, seq: 0, oldBad: false }; }
+// The box's boot number can repeat (its settings storage is full), so a number alone doesn't say which start a clock belongs
+// to. Each clock is therefore kept with the newest record index seen of that start: [index, boot, unix at power-up, 1 = estimated,
+// seconds since power-up at that record].
+const DL_CLK_KEY = 'e46dlogClk';
+let dlClk = []; try { dlClk = JSON.parse(localStorage.getItem(DL_CLK_KEY) || '[]'); } catch (e) { dlClk = []; }
+function dlogClk(c) { dlClk = dlClk.filter(x => x[1] !== c[1] || x[2] !== c[2]); dlClk.push(c); dlClk = dlClk.slice(-60); try { localStorage.setItem(DL_CLK_KEY, JSON.stringify(dlClk)); } catch (e) {} }
+function dlogMark() {                         // the newest record (end - 1) is from the start that is running now, which has the latest clock
+  dl.mark = true; dl.cur = null;
+  if (dl.end < +(localStorage.getItem(DL_CUR_KEY) || 0)) dlClk = [];      // the box's log was wiped: indexes start over
+  for (const b in dl.boots) if (dl.boots[b] <= Date.now() / 1000 + 5 && (!dl.cur || dl.boots[b] > dl.cur[2])) dl.cur = [dl.end - 1, +b, dl.boots[b], 0, Math.floor(Date.now() / 1000) - dl.boots[b]];
+  if (dl.cur) dlogClk(dl.cur);
+}
 function dlogCatchUp() {
   if (!cmdChr || !dlChr || Date.now() - dlCatchMs < 10000) return;  // no board log / just asked
   if (dl && Date.now() - dl.last < 5000) return;                      // a download is still flowing
@@ -538,9 +604,11 @@ function dlogPacket(dv) {
     const first = dv.getUint32(1, true);
     // board backs up to the sector header (first < asked) or jumps to its oldest record if ours were overwritten
     dl.start = dl.start == null ? first : first > dl.reqFrom ? Math.max(dl.start, first) : Math.min(dl.start, first);
-    dl.end = dv.getUint32(5, true); dl.next = first; dl.seq = 0; dl.oldBad = false;
+    dl.end = dv.getUint32(5, true); dl.next = first; dl.seq = 0; dl.oldBad = false; dl.mark = false;
   } else if (type === 'B') dl.boots[dv.getUint16(1, true)] = dv.getUint32(3, true);
-  else if (type === 'Q') {                                              // firmware 17 Dec v2: u32 index + 12-byte records
+  else if (type !== 'E' && !dl.mark) dlogMark();                       // clocks are in, records start
+  if (type === 'S' || type === 'B') return;
+  if (type === 'Q') {                                                   // firmware 17 Dec v2: u32 index + 12-byte records
     let i = dv.getUint32(1, true);
     for (let o = 5; o + 12 <= dv.byteLength; o += 12) dl.recs.set(i++, new Uint8Array(dv.buffer.slice(dv.byteOffset + o, dv.byteOffset + o + 12)));
   } else if (type === 'R') {                                              // firmware 17 Dec on: u32 index + records
@@ -556,10 +624,12 @@ function dlogFinishPass() {
   let miss = null;
   for (let i = dl.start; i < dl.end; i++) if (!dl.recs.has(i)) { miss = i; break; }
   if (miss != null && ++dl.tries <= 8) { dlogRequest(miss); return; }   // re-ask from the first hole only
+  dlogMark();
   const d = dl; dl = null;
   const keys = [...d.recs.keys()].sort((p, q) => p - q);
-  const added = dlogMerge({ recs: keys.map(k => d.recs.get(k)), boots: d.boots });
-  localStorage.setItem(DL_CUR_KEY, String(miss != null ? miss : d.end));  // still a hole after 8 tries: start there next time
+  const m = { recs: keys.map(k => d.recs.get(k)), idx: keys, boots: d.boots, cur: d.cur, from: +(localStorage.getItem(DL_CUR_KEY) || 0), end: d.end, hold: Infinity };
+  const added = dlogMerge(m);
+  localStorage.setItem(DL_CUR_KEY, String(Math.min(miss != null ? miss : d.end, m.hold)));  // still a hole after 8 tries: start there next time
   dlNote = added > 0.05 ? `+${added < 1 ? added.toFixed(1) : Math.round(added)} min from board` : ''; drawLog();
   if (dlNote) setTimeout(() => { dlNote = ''; drawLog(); }, 8000);
 }
@@ -714,47 +784,82 @@ function dlWhlHex(dv) {
   return [fl, fr, rl, rr].map(x => { const n = Math.max(0, Math.min(4095, Math.round(x)));
     return (n & 255).toString(16).padStart(2, '0') + (n >> 8).toString(16).padStart(2, '0'); }).join('');
 }
+// d: recs + idx (record index of each), boots (number -> clock), cur = the running start's clock, from = first index not filed yet
 function dlogMerge(d) {
-  const known = [], groups = []; let boot = null, grp = null, tyre = [null, null, null, null];
-  for (const r of d.recs) {
-    const dv = new DataView(r.buffer), t = dv.getUint16(0, true);
-    if (t === 0xFFFE) { if (dv.getUint16(2, true) !== boot) tyre = [null, null, null, null]; boot = dv.getUint16(2, true); grp = null; continue; }   // power-up / sector header
+  const now = Date.now() / 1000, starts = []; let st = null, tyre = [null, null, null, null];
+  const from = d.end < d.from ? 0 : d.from;                                 // the box's log was wiped: all of it is new
+  const open = (boot, i, top) => { starts.push(st = { boot, a: i, z: i, top, t0: null, t1: 0, rows: [], u: null }); tyre = [null, null, null, null]; };
+  d.recs.forEach((r, n) => {
+    const dv = new DataView(r.buffer), t = dv.getUint16(0, true), i = d.idx[n];
+    if (t === 0xFFFE) {                                                       // power-up / sector header
+      const off = i - dv.getUint32(4, true) * (r.length >= 12 ? 341 : 512);   // 0 = top of a sector; further in = the box was switched on here
+      if (!st || dv.getUint16(2, true) !== st.boot || (off > 0 && off < 512)) open(dv.getUint16(2, true), i, off === 0);
+      st.z = i; return;
+    }
+    if (st) st.z = i;
     if (t === 0xFFFD) {                                                       // tyre reading: wheel, psi x100, C+40, s since power-up
       const w = dv.getUint8(2); if (w < 4) tyre[w] = [Math.round(dv.getUint16(3, true) / 10) / 10, dv.getUint8(5) - 40, dv.getUint16(6, true)];
-      continue;
+      return;
     }
-    if (t === 0xFFFF || boot == null) continue;
-    const b = i => dv.getUint8(i), brakeKnown = b(6) & 0x10;
-    const row = [t + (b(6) >> 5) / 8, b(2) ? b(2) / 2 + 10 : null, b(3) ? b(3) / 2 + 10 : null, b(4) * 32, b(5) & 0x7F,
+    if (t === 0xFFFF || !st) return;
+    const b = k => dv.getUint8(k), brakeKnown = b(6) & 0x10, ts = t + (b(6) >> 5) / 8;
+    if (ts < st.t1 - 2) open(st.boot, i);                                     // seconds since power-up went back: another start, same number
+    if (st.f == null) st.f = ts;
+    const row = [ts, b(2) ? b(2) / 2 + 10 : null, b(3) ? b(3) / 2 + 10 : null, b(4) * 32, b(5) & 0x7F,
                  (b(6) & 0x0F) === 15 ? 255 : b(6) & 0x0F, b(7) === 255 ? null : b(7), brakeKnown ? (b(5) >> 7) : null];
     if (r.length >= 12) {
       row[8] = null; row[9] = dlWhlHex(dv);
       const fr = tyre.map(x => x && t - x[2] <= STALE_S ? x : null);           // same staleness as the live tiles
       if (fr.some(x => x)) { row[10] = fr.map(x => x ? x[0] : null); row[11] = fr.map(x => x ? x[1] : null); }
     }
-    const u0 = d.boots[boot];
-    if (u0 != null) { row[0] += u0; known.push(row); }
-    else { if (!grp) { grp = { at: known.length, rows: [] }; groups.push(grp); } grp.rows.push(row); }
+    st.t1 = Math.max(st.t1, ts);
+    if (i >= from) { if (st.t0 == null) st.t0 = ts; st.rows.push(row); }       // records from before 'from' are in the log already
+  });
+  // Clock of each start, newest first: one that was set during that start (kept by record index), else the box's table for a
+  // number that isn't in use now. The table's clock for a repeated number belongs to its newest start only.
+  if (st && d.cur && st.boot === d.cur[1] && st.z < d.cur[0]) {                // cut-off download: can't tell yet if this is the running start
+    if (!dlClk.some(c => c[0] >= st.a && c[0] <= st.z && c[1] === st.boot)) { d.hold = Math.max(st.a, from); starts.pop(); }
   }
-  // power-ups where the page never connected have no clock: place them just before the next known drive
-  let prevAt = null, prevStart = null;
-  for (let k = groups.length - 1; k >= 0; k--) {
-    const g = groups[k];
-    let limit = g.at < known.length ? known[g.at][0] : Math.floor(Date.now() / 1000);
-    if (prevAt === g.at && prevStart != null) limit = Math.min(limit, prevStart);
-    const shift = limit - 60 - g.rows[g.rows.length - 1][0];
-    for (const r of g.rows) { r[0] += shift; r[8] = 1; }                    // [8] = time estimated
-    prevAt = g.at; prevStart = g.rows[0][0];
+  let next = now; const seen = new Set();
+  const clk = s => dlClk.filter(c => c[1] === s.boot && (c[0] >= s.a && c[0] <= s.z ||
+    s.top && c[0] === s.a - 1 && s.f >= c[4] - 5)).sort((p, q) => q[3] - p[3] || p[0] - q[0]).pop();    // (download starts at a sector top: the record before it counts)
+  for (let k = starts.length - 1; k >= 0; k--) {
+    const s = starts[k], set = clk(s);
+    if (set) { s.u = set[2]; s.est = set[3]; }
+    else if (!seen.has(s.boot) && (!d.cur || s.boot !== d.cur[1]) && d.boots[s.boot] != null) {
+      s.u = d.boots[s.boot]; s.est = 0;
+      const p = starts[k - 1], c = p && clk(p);
+      if (c && s.u < c[2] + p.t1 - 5) s.u = null;                             // before the end of the start before it: an older start's clock
+    }
+    seen.add(s.boot);
+    if (s.u != null && s.u + s.t1 > next) { if (s.u + s.t1 <= next + 5) s.u = next - s.t1; else s.u = null; }   // small clock slack / can't be right
+    if (s.u != null) next = s.u;
   }
-  const have = new Set(log.map(r => Math.round(r[0])));
   let added = 0; const addedT = [];
-  for (const r of known.concat(...groups.map(g => g.rows))) {
-    const s = Math.round(r[0]);
-    if (have.has(s) || have.has(s - 1) || have.has(s + 1)) continue;   // the page already has this second (+-1 s clock slack)
-    log.push(r); added++; addedT.push(r[0]);                                                        // (only compared with the page's own rows)
+  const file = L => {                                                         // add the rows of these starts, except seconds the page already has
+    const have = new Set(log.map(r => Math.round(r[0]))), n = added;           // (+-1 s clock slack, only compared with what was there before)
+    for (const s of L) for (const r of s.rows) {
+      r[0] = Math.min(now, r[0] + s.u); if (s.est) r[8] = 1;                  // [8] = time estimated
+      const t = Math.round(r[0]);
+      if (!have.has(t) && !have.has(t - 1) && !have.has(t + 1)) { log.push(r); added++; addedT.push(r[0]); }
+    }
+    if (added > n) log.sort((a, b) => a[0] - b[0]);
+  };
+  file(starts.filter(s => s.u != null));
+  // Starts where the page never connected have no clock: placed in the free time before the next known one, 60 s apart if there is room
+  for (let k = starts.length - 1; k >= 0; k--) {
+    if (starts[k].u != null) continue;
+    let j = k; while (j > 0 && starts[j - 1].u == null) j--;
+    const run = starts.slice(j, k + 1).filter(s => s.t0 != null); if (!run.length) { k = j; continue; }
+    const len = s => s.a < from ? s.t1 - s.t0 : s.t1, need = run.reduce((p, s) => p + len(s), 0) + run.length + 1;
+    let end = k + 1 < starts.length ? starts[k + 1].u : now, room = Infinity;
+    for (const r of log) if (r[0] < end) room = end - r[0];                    // free time right before it
+    if (room < need) [end, room] = freeTime(log, end, need);                   // something is in the way: the free time before that
+    const gap = Math.min(60, 1 + (room - need) / (run.length + 1));
+    for (const s of run.slice().reverse()) { s.est = 1; s.u = end - gap - s.t1; end = s.u + s.t1 - len(s); dlogClk([s.z, s.boot, s.u, 1, s.t1]); }
+    file(run); k = j;
   }
   if (added) {
-    log.sort((a, b) => a[0] - b[0]);
     if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
     cCache = null; saveLog();
   }
@@ -764,15 +869,26 @@ function dlogMerge(d) {
 function driveMin(ts) { let s = 0; for (let i = 1; i < ts.length; i++) { const g = ts[i] - ts[i - 1]; if (g <= GAP_MAX) s += g; } return s / 60; }
 
 async function reconnectLoop() {
-  while (wantConnected && device && !device.gatt.connected) {
-    try { await connectGatt(); return; }
-    catch (e) { setStatus('Lost link, retrying...', 'busy'); await new Promise(r => setTimeout(r, 2000)); }
-  }
+  if (linkLoop) return;
+  linkLoop = true;
+  try {
+    while (wantConnected && device && !linkUp) {
+      const me = ++linkTry, kick = new Promise((_, no) => { linkKick = () => no(Object.assign(new Error('again'), { kick: true })); });
+      tryMs = Date.now(); kick.catch(() => {});
+      try { await Promise.race([connectGatt(me), kick]); linkUp = true; quietMs = 0; if (liveState() === 'none') lostStatus('waiting', 'Connected, waiting for data'); }
+      catch (e) {
+        linkTry++;                                                        // whatever this try still brings is ignored
+        try { device.gatt.disconnect(); } catch (x) {}                    // also ends a connect that is still waiting
+        lostStatus('reconnecting', 'No answer, trying again...'); await Promise.race([nap(e.kick ? 300 : 2000), kick.catch(() => {})]);
+      }
+    }
+  } finally { linkLoop = false; }
 }
 
 function useDevice(dev) {
-  device = dev; wantConnected = true;
-  device.addEventListener('gattserverdisconnected', () => { setStatus('Disconnected, retrying...', 'busy'); reconnectLoop(); });
+  if (device && device !== dev) { device.removeEventListener('gattserverdisconnected', onDrop); try { device.gatt.disconnect(); } catch (e) {} }
+  device = dev; wantConnected = true; linkUp = false; linkKick();         // a try that is still waiting starts again with this one
+  device.addEventListener('gattserverdisconnected', onDrop);
 }
 
 $('connect').onclick = async () => {
@@ -809,7 +925,7 @@ function lapAt(t) {
 function stopDemo() {
   if (!demoTimer) return;
   clearInterval(demoTimer); demoTimer = null; whlHex = null; $('demo').textContent = 'Demo';
-  try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { log = []; }   // back to the real log
+  log = loadLog(); cCache = null;                                       // back to the real log
   drawLog();
 }
 $('demo').onclick = () => {
@@ -868,7 +984,42 @@ const OIL_C = '#e8742a', COOL_C = '#3b8fe0', LOAD_C = '#9aa3ad';   // validated 
 const BRAKE_C = '#e5484d';             // brake band below 0 on the load graph (own lane + "brake" label, not colour alone)
 const BRAKE_DEPTH = -30;               // the band fills 0 .. -30 on the load axis (on/off switch, no pressure)
 const LOG_KEY = 'e46log', LOG_HZ = 3, LOG_MAX = 6 * 3600 * LOG_HZ;   // 3 rows/s (owner 12 Dec), 6 h
-let log = []; try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { log = []; }
+// Log rows in time order, none ahead of the clock. Until v60 a start of the box could be filed on a later start's clock, minutes
+// in the future, with live rows written after it. Rows more than 5 s ahead of the clock, or of a row written after them, have a
+// wrong time and their real one is not known: they are kept, moved together into the free time before the drive they ran into,
+// and marked estimated ([8]).
+// Free time in rows (time order) that ends at 'end' or earlier and is long enough for 'need' seconds -> [end of it, its length]
+function freeTime(rows, end, need) {
+  let k = rows.length; while (k && rows[k - 1][0] > end) k--;
+  while (k && end - rows[k - 1][0] <= 60) end = rows[--k][0];             // start of the drive that is in the way
+  while (k && end - rows[k - 1][0] < need + 4) end = rows[--k][0];
+  return [end, k ? end - rows[k - 1][0] : Infinity];
+}
+function tidyLog(rows, now) {
+  const byT = (a, b) => a[0] - b[0];
+  if (now < 1798e6 + 5e5) return rows.sort(byT);                        // the device has no real clock yet (before Dec 29, 2026): only sort
+  const find = useRows => { let lim = now, g = null; const good = [], bad = [];
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i];
+      if (r[0] > lim + 5) { if (!g) bad.push(g = { at: lim, rows: [] }); g.rows.push(r); }
+      else { good.push(r); g = null; if (useRows && r[0] < lim) lim = r[0]; }
+    }
+    return { good, bad };
+  };
+  let f = find(true);
+  if (f.bad.some(g => g.rows.length > 11000)) f = find(false);          // more than the box can hold: then the late rows had the wrong clock
+  const good = f.good.sort(byT);
+  for (const g of f.bad) {
+    g.rows.sort(byT);
+    const last = g.rows[g.rows.length - 1][0], need = last - g.rows[0][0];
+    const [end, free] = freeTime(good, g.at, need), shift = end - Math.min(60, (free - need) / 2) - last;
+    for (const r of g.rows) { r[0] = Math.round((r[0] + shift) * 1000) / 1000; r[8] = 1; }
+    good.push(...g.rows); good.sort(byT);
+  }
+  return good;
+}
+function loadLog() { try { return tidyLog(JSON.parse(localStorage.getItem(LOG_KEY) || '[]'), Date.now() / 1000); } catch (e) { return []; } }
+let log = loadLog();
 let lastD = null, logWin = 60, hoverX = null;
 let logEnd = null;                     // right edge of the view (unix s); null = follow live
 const origRender = render;
@@ -876,14 +1027,16 @@ render = d => { lastD = d; origRender(d); };
 const loadOf = (rpm, thr) => Math.min(100, thr * rpm / 6500);
 
 setInterval(() => {
-  const live = demoTimer || (device && device.gatt.connected);
-  if (!live || !lastD) return;
+  linkWatch();
+  if (!demoTimer && (liveState() === 'none' || lastLiveMs === rowMs || Date.now() - lastLiveMs > 1000)) return;   // nothing new from the box: no row
+  rowMs = lastLiveMs;
+  if (!lastD) return;
   liveSample();
   if (!lastD.rpmOk) return;
   logRow(Date.now()); drawLog();
 }, Math.round(1000 / LOG_HZ));
 function logRow(ms) {
-  log.push([Math.round(ms / 100) / 10, lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
+  const row = [Math.round(ms / 100) / 10, lastD.oilOk ? Math.round(lastD.oil * 10) / 10 : null,
             lastD.dme2Ok ? Math.round(lastD.coolant * 10) / 10 : null, lastD.rpm, lastD.dme2Ok ? lastD.thr : 0,
             lastD.gear === undefined ? 255 : lastD.gear,                  // [5] gear: 0 N, 1-6, 7 R, 255 unknown
             lastD.spdOk ? Math.round(lastD.speed * 10) / 10 : null,                // [6] km/h (missing in logs before 12 Dec)
@@ -891,7 +1044,9 @@ function logRow(ms) {
             null,                                                         // [8] time estimated (board rows only)
             whlHex,                                                       // [9] raw ASC 0x1F0 wheel speeds (hex, null = none)
             tyreNow.some(t => t) ? tyreNow.map(t => t ? t[0] : null) : null,   // [10] psi FL FR RL RR (null = not heard / stale)
-            tyreNow.some(t => t) ? tyreNow.map(t => t ? t[1] : null) : null]); // [11] tyre air temp C, same order
+            tyreNow.some(t => t) ? tyreNow.map(t => t ? t[1] : null) : null];  // [11] tyre air temp C, same order
+  const ahead = log.length && log[log.length - 1][0] > row[0]; log.push(row);
+  if (ahead) { log = tidyLog(log, row[0]); cCache = null; }              // the phone's clock was set back: keep the log in time order
   if (log.length > LOG_MAX + 900) log.splice(0, log.length - LOG_MAX);   // in chunks: a trim makes the graph timeline start over
 }
 const saveLog = () => {                 // phone storage full: drop the oldest 10 % and try again
@@ -951,8 +1106,9 @@ function syncPan(v) {
   row.classList.toggle('hidden', !can);
   if (!can) return;
   s.min = first + logWin; s.max = last; s.value = v.t1;
-  $('panLive').classList.toggle('sel', logEnd == null);
-  $('panLive').textContent = logEnd == null ? 'Live' : 'Back to live';
+  const on = liveState() === 'live';
+  $('panLive').classList.toggle('sel', logEnd == null && on); $('panLive').classList.toggle('off', logEnd == null && !on);
+  $('panLive').textContent = logEnd == null ? (on ? 'Live' : 'Not live') : on ? 'Back to live' : 'Newest';
 }
 function panTo(t) {
   if (!log.length) return;
@@ -1268,7 +1424,7 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
     if (small && pickT != null) {
       const r = v.all[nearT(v.all, pickT)], p = series[0].get(r);
       if (p != null) { g.fillStyle = series[0].color; g.strokeStyle = '#15181d'; g.lineWidth = 2; g.beginPath(); g.arc(x, Y(p), 5, 0, 7); g.fill(); g.stroke(); }
-      const s = new Date(r[0] * 1000).toTimeString().slice(0, 8), tw = g.measureText(s).width / 2 + 5, tx = Math.max(tw, Math.min(w - tw, x));
+      const s = stamp(r[0]), tw = g.measureText(s).width / 2 + 5, tx = Math.max(tw, Math.min(w - tw, x));
       g.fillStyle = '#e8ecf1'; g.fillRect(tx - tw, h - PAD.b + 1, tw * 2, PAD.b - 2);
       g.fillStyle = '#15181d'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, tx, h - PAD.b / 2 + 0.5);
     }
@@ -1276,6 +1432,8 @@ function drawChart(c, v, series, yMin, yMax, yStep, unit, fill, marks, brake, em
   return { X, t0, span, pw };
 }
 
+const stamp = t => { const d = new Date(t * 1000), o = { day: 'numeric', month: 'short' };   // clock time, with the date in front unless it is today
+  return (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString(undefined, o) + ', ') + d.toTimeString().slice(0, 8); };
 function rdS(h) { document.querySelectorAll('.rdS').forEach(e => { if (e.innerHTML !== h) e.innerHTML = h; }); }
 function drawLog() {
   const v = view(), rows = v.rows;
@@ -1285,7 +1443,9 @@ function drawLog() {
   const info = $('logInfo');
   const hm = t => new Date(t * 1000).toTimeString().slice(0, 5);
   const day = t => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  info.textContent = (dlNote ? dlNote + ' · ' : '') + (!log.length ? '' : `${Math.round(layout().rec / 60)} min recorded`) +
+  const ls = liveState(), nl = ls === 'live' ? '' : (ls === 'idle' ? 'No engine data' : 'Not live') + (log.length ? `, last data ${lastDataTxt()} · ` : '');
+  info.classList.toggle('off', !!nl);
+  info.textContent = nl + (dlNote ? dlNote + ' · ' : '') + (!log.length ? '' : `${Math.round(layout().rec / 60)} min recorded`) +
     (logEnd != null && v.all.length ? (() => {
       const a = v.all[0][0], b = v.all[v.all.length - 1][0];
       return day(a) === day(b) ? ` · viewing ${hm(a)}–${hm(b)} ${day(b)}` : ` · viewing ${day(a)} ${hm(a)} – ${day(b)} ${hm(b)}`;
@@ -1328,10 +1488,11 @@ function drawLog() {
   const f1 = x => x == null ? '--' : (+x).toFixed(1);
   rd('rdOil', f1(best[1]) + '°');
   rd('rdCool', f1(best[2]) + '°');
-  rdS(`${best[8] ? '≈' : ''}${new Date(best[0] * 1000).toTimeString().slice(0, 8)} · ${speedTxt(best)} · ${best[3]} rpm` +
+  const when = stamp(best[0]);
+  rdS(`<span${when.length > 8 ? ' style="font-size:11.5px"' : ''}>${best[8] ? '≈' : ''}${when} · ${speedTxt(best)} · ${best[3]} rpm` +
       (best[5] != null && best[5] !== 255 ? ` · gear ${gearTxt(best[5])}` : '') +
       (best[7] === 1 ? ' · <span class="brk">BRAKE</span>' : '') +
-      v.bands.filter(b => bi + v.i0 >= b.a && bi + v.i0 <= b.b).map(b => ` · <span style="color:${STATE_C[b.s]}">${b.s}</span>`).join(''));
+      v.bands.filter(b => bi + v.i0 >= b.a && bi + v.i0 <= b.b).map(b => ` · <span style="color:${STATE_C[b.s]}">${b.s}</span>`).join('') + '</span>');
   rd('rdLoad', Math.round(loadOf(best[3], best[4])) + ' %');
   rd('rdRpm', `thr ${best[4]}%`);
   for (const [k, col, dp] of [['p', 10, 1], ['c', 11, 0]]) for (let i = 0; i < 4; i++) {

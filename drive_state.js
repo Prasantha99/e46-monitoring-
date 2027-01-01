@@ -4,6 +4,7 @@
 const SLOW_KMH = 15, SLOW_MIN = 8;            // a stretch counts once it lasts 8 s (a slow corner stays on the graph)
 const FAST_OK = 6;                            // up to 6 s above SLOW_KMH doesn't end it (stop-and-go)
 const HOLE_S = 3, HOLE_SHOW = 1;              // holes in the recording are cut to 1 s, as before
+const isHole = dt => dt > HOLE_S || dt < 0;   // a step back in time is a cut too: graph time only ever runs forward
 const STATE_C = { Stopped: '#1fb5a3', Traffic: '#d8c21a' };
 // Stopped = one standstill with little rolling; Traffic = several stops, or creeping along for more than 10 s.
 const slowName = r => r.stops === 0 || r.stops > 1 || r.move > 10 ? 'Traffic' : 'Stopped';
@@ -14,7 +15,7 @@ function driveLayout(rows, get, show, c) {
   if (!c || !n || c.first !== rows[0] || c.show !== show || c.n > n) c = { first: rows[0], show, n: 0, cs: [], closed: [], bands: [], cur: null, from: 0, t: null, rec: 0 };
   const long = r => r.tb - r.ta >= SLOW_MIN;
   for (let i = c.n; i < n; i++) {
-    const [t, v] = get(rows[i]), dt = c.t == null ? 0 : t - c.t, hole = dt > HOLE_S, slow = v != null && v < SLOW_KMH;
+    const [t, v] = get(rows[i]), dt = c.t == null ? 0 : t - c.t, hole = isHole(dt), slow = v != null && v < SLOW_KMH;
     if (!hole) c.rec += dt;
     let r = c.cur;
     if (r && (hole || v == null || (!slow && t - r.tb > FAST_OK))) { if (long(r)) c.closed.push(r); r = c.cur = null; }
@@ -32,7 +33,7 @@ function driveLayout(rows, get, show, c) {
     while (k < runs.length && runs[k].b < i) k++;
     const t = get(rows[i])[0], r = runs[k];
     if (r && i > r.a && i <= r.b) cs[i] = cs[r.a] + (t - r.ta) * Math.min(1, show / (r.tb - r.ta));
-    else { const dt = i ? t - get(rows[i - 1])[0] : 0; cs[i] = i ? cs[i - 1] + (dt > HOLE_S ? HOLE_SHOW : dt) : t; }
+    else { const dt = i ? t - get(rows[i - 1])[0] : 0; cs[i] = i ? cs[i - 1] + (isHole(dt) ? HOLE_SHOW : dt) : t; }
   }
   c.from = c.cur ? c.cur.a : n; c.n = n;
   c.bands = runs.map(r => ({ a: r.a, b: r.b, s: slowName(r), t0: cs[r.a], t1: cs[r.b] }));
